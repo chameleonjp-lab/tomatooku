@@ -308,6 +308,22 @@ async function main() {
   ok(await page.getAttribute("#sound-toggle", "aria-checked") === "false", "slider変更だけではONにしない");
   await page.click("#sound-toggle");
 
+  for (const viewport of [{ width: 320, height: 568 }, { width: 402, height: 700 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    const placement = await page.evaluate(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const home = box("#screen-home");
+      const label = box('label[for="language-select"]');
+      const picker = box("#language-select");
+      const recovery = box(".result-recovery");
+      return label.left >= home.left && label.left <= home.left + 1 &&
+        picker.top <= home.top + 1 && picker.left >= label.right &&
+        picker.right <= home.right + 1 && picker.height >= 44 &&
+        recovery.top >= picker.bottom;
+    });
+    ok(placement, "ホーム左上の言語選択が他の要素に重ならない " + viewport.width);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
   const beforeLanguageRequests = competitionRequests;
   for (const id of ['ja','en','es','pt-BR','zh-Hans','fr','de','ko','ru','it','zh-Hant','id','tr','vi','th']) {
     await page.selectOption("#language-select", id);

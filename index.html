@@ -43,6 +43,10 @@
   <body>
     <div class="app">
       <section id="screen-home" class="screen active" aria-labelledby="home-title">
+        <div class="home-language-setting">
+          <label for="language-select">言語</label>
+          <select id="language-select" aria-label="言語"></select>
+        </div>
         <details class="card result-recovery">
           <summary>端末に保存した結果</summary>
           <p>受付期限は開始から30分です。通信が遅れると受け付けられない場合があります。結果は残ります。</p>
@@ -111,8 +115,6 @@
               ▶ チュートリアル
             </button>
           </div>
-          <label for="language-select">言語</label>
-          <select id="language-select" aria-label="言語"></select>
           <div class="sound-setting">
             <div>
               <strong>効果音</strong>

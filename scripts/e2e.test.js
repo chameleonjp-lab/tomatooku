@@ -176,7 +176,14 @@ async function main() {
 
   await page.route("**/rest/v1/rpc/**", async (route) => {
     rpcRequests++;
-    const url = route.request().url();
+    const url = new URL(route.request().url());
+    const name = url.pathname.split("/").at(-1);
+    const readOnly = name === "get_best_score_ranking" || name === "get_first_try_ranking";
+    ok(readOnly, "ランキングモックは既存の読み取り専用RPCだけを許可");
+    if (!readOnly) {
+      await route.abort();
+      return;
+    }
     const body = route.request().postDataJSON();
     ok(
       body.p_game_slug === "tomatoku_competition_v1",
@@ -717,17 +724,26 @@ async function main() {
   await page.click("#home-btn");
   await page.waitForSelector("#screen-home.active");
 
+  const playerNameLabel = page.locator('label[for="player-name"]');
+  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（公式モードのみ必須）", "名前必須の範囲を日本語で表示");
+  await page.selectOption("#language-select", "en");
+  ok((await playerNameLabel.textContent()).trim() === "Player name (required only in Official mode)", "名前必須の範囲を英語でも表示");
+  await page.selectOption("#language-select", "ja");
+  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（公式モードのみ必須）", "名前ラベルを日本語へ戻す");
+  const savedName = await page.inputValue("#player-name");
+  ok(savedName === "テスター", "名前付き公式の保存名がホームで復元される");
+  await page.fill("#player-name", "");
+  const beforePracticeSubmissions = submitRequests;
+  const beforePracticeCompetition = competitionRequests;
   await page.click("#start-practice-btn");
   await page.waitForSelector("#screen-countdown.active");
-  ok((await page.textContent("#countdown-mode")).includes("ランダム"), "練習表示");
+  ok((await page.textContent("#countdown-mode")).includes("ランダム"), "空欄で練習を開始");
   await waitForPlaying(page);
   ok(
     (await page.getAttribute("#board", "data-mode")) === "practice",
     "練習データ属性"
   );
 
-  const beforePracticeSubmissions = submitRequests;
-  const beforePracticeCompetition = competitionRequests;
   rankingHttpFailure = true;
   let releasePracticeRanking;
   rankingHold = new Promise(resolve => { releasePracticeRanking = resolve; });
@@ -747,13 +763,15 @@ async function main() {
   await page.waitForFunction(() => document.querySelector("#result-ranking")?.textContent.includes("まだランキングがありません"));
   ok((await page.textContent("#submit-state")).includes("ランキング対象外"), "練習を公式登録扱いにしない");
   ok(submitRequests===beforePracticeSubmissions && competitionRequests===beforePracticeCompetition, "閲覧/失敗/再試行で練習結果を送信しない");
-  await page.click("#home-btn");
-  await page.waitForSelector("#screen-home.active");
-  await page.click("#start-practice-btn"); await waitForPlaying(page);
+  await page.click("#again-btn");
+  await waitForPlaying(page);
+  ok((await page.getAttribute("#board", "data-mode")) === "practice", "再挑戦も練習モードのまま");
+  ok(submitRequests === beforePracticeSubmissions && competitionRequests === beforePracticeCompetition, "練習の開始から再挑戦まで公式準備・開始・送信なし");
   await page.evaluate(() => { window.confirm = () => true; });
   await page.click("#quit-btn");
   await page.waitForSelector("#screen-home.active");
   ok(await page.isVisible("#screen-home"), "練習からホームへ戻れる");
+  ok(await page.inputValue("#player-name") === savedName, "無名練習・再挑戦で保存名を消さない");
   // Real final-clear -> failed finish -> page reload -> explicit same-body retry.
   finishFailure=true;
   await page.click("#start-official-btn"); await waitForPlaying(page);

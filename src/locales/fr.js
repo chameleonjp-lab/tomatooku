@@ -3,7 +3,7 @@ export default {
   "トマトオク": "Tomatooku",
   "5×5の畑に🍅を置く 3ステージ・タイムパズル": "Placez des 🍅 dans un champ de 5×5 : un défi chronométré en 3 étapes",
   "ランキング公開中": "Classement disponible",
-  "プレイヤー名（必須）": "Nom du joueur (obligatoire)",
+  "プレイヤー名（公式モードのみ必須）": "Nom du joueur (obligatoire uniquement en mode officiel)",
   "なまえを入力": "Saisissez votre nom",
   "公式プレイでは、プレイヤー名、操作記録、計測時間、ゲーム名、ゲームの版を送信し、サーバーで補正タイムを確認します。 プレイヤー名はこの端末にも保存します。": "En mode officiel, votre nom, vos actions, le temps mesuré, le nom du jeu et sa version sont envoyés au serveur pour vérifier le temps ajusté. Votre nom est aussi enregistré sur cet appareil.",
   "本名・メールアドレス・電話番号は入力しないでください。": "Ne saisissez pas votre vrai nom, votre adresse e-mail ni votre numéro de téléphone.",

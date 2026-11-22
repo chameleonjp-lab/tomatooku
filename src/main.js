@@ -421,14 +421,14 @@ async function onStart(mode) {
   const error = $("#name-error");
   input.value = name;
 
-  if (!name) {
+  if (!name && mode !== GAME_MODE.PRACTICE) {
     nameError.set("プレイヤー名を入力してください");
     input.focus();
     return;
   }
 
   nameError.set("");
-  savePlayerName(name);
+  if (name) savePlayerName(name);
   await startNamedGame(name, mode);
 }
 
@@ -1095,8 +1095,10 @@ function initGameControls() {
 function initResultControls() {
   $("#again-btn").addEventListener("click", () => {
     unlockSound();
-    const name = (session && session.playerName) || loadPlayerName();
     const mode = (session && session.mode) || GAME_MODE.OFFICIAL;
+    const name = mode === GAME_MODE.PRACTICE && session
+      ? session.playerName
+      : (session && session.playerName) || loadPlayerName();
     void startNamedGame(name, mode);
   });
 

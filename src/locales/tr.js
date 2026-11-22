@@ -3,7 +3,7 @@ export default {
   "トマトオク": "Tomatooku",
   "5×5の畑に🍅を置く 3ステージ・タイムパズル": "5×5 tarlaya 🍅 yerleştir — 3 aşamalı, zamana karşı bulmaca",
   "ランキング公開中": "Sıralama açık",
-  "プレイヤー名（必須）": "Oyuncu adı (zorunlu)",
+  "プレイヤー名（公式モードのみ必須）": "Oyuncu adı (yalnızca resmî modda zorunlu)",
   "なまえを入力": "Adını gir",
   "公式プレイでは、プレイヤー名、操作記録、計測時間、ゲーム名、ゲームの版を送信し、サーバーで補正タイムを確認します。 プレイヤー名はこの端末にも保存します。": "Resmî oyunda oyuncu adı, hamle geçmişi, ölçülen süre, oyun adı ve sürümü, düzeltilmiş süreyi doğrulamak için sunucuya gönderilir. Oyuncu adı bu cihazda da saklanır.",
   "本名・メールアドレス・電話番号は入力しないでください。": "Gerçek adını, e-posta adresini veya telefon numaranı girme.",

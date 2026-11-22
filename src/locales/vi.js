@@ -3,7 +3,7 @@ export default {
   "トマトオク": "Tomatooku",
   "5×5の畑に🍅を置く 3ステージ・タイムパズル": "Đặt 🍅 trên khu vườn 5×5 — giải đố tính giờ gồm 3 màn",
   "ランキング公開中": "Bảng xếp hạng đã mở",
-  "プレイヤー名（必須）": "Tên người chơi (bắt buộc)",
+  "プレイヤー名（公式モードのみ必須）": "Tên người chơi (chỉ bắt buộc ở chế độ chính thức)",
   "なまえを入力": "Nhập tên",
   "公式プレイでは、プレイヤー名、操作記録、計測時間、ゲーム名、ゲームの版を送信し、サーバーで補正タイムを確認します。 プレイヤー名はこの端末にも保存します。": "Trong lượt chơi chính thức, tên người chơi, lịch sử thao tác, thời gian đo được, tên và phiên bản trò chơi được gửi đến máy chủ để kiểm tra thời gian đã điều chỉnh. Tên cũng được lưu trên thiết bị này.",
   "本名・メールアドレス・電話番号は入力しないでください。": "Không nhập tên thật, địa chỉ email hoặc số điện thoại.",

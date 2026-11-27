@@ -166,6 +166,14 @@ async function main() {
       return { opener: null };
     };
   });
+  const countedStarts = [];
+  await page.exposeFunction("recordTestPlayStart", slug => countedStarts.push(slug));
+  await page.exposeFunction("getTestPlayStartCount", () => countedStarts.length);
+  await page.route("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js", route =>
+    route.fulfill({ contentType: "text/javascript",
+      headers: { "access-control-allow-origin": "*" },
+      body: "export function recordPlayStart(slug) { return window.recordTestPlayStart(slug); }" }));
+
   let rpcRequests = 0;
   let competitionRequests = 0;
   let submitRequests = 0;
@@ -719,6 +727,8 @@ async function main() {
   const savedName = await page.inputValue("#player-name");
   ok(savedName === "テスター", "名前付き公式の保存名がホームで復元される");
   await page.fill("#player-name", "");
+  const beforePracticeStarts = countedStarts.length;
+  ok(beforePracticeStarts > 0, "名前付き公式モードの開始を計測");
   const beforePracticeSubmissions = submitRequests;
   const beforePracticeCompetition = competitionRequests;
   await page.click("#start-practice-btn");
@@ -757,6 +767,7 @@ async function main() {
   await page.click("#quit-btn");
   await page.waitForSelector("#screen-home.active");
   ok(await page.isVisible("#screen-home"), "練習からホームへ戻れる");
+  ok(countedStarts.length === beforePracticeStarts, "練習は開始回数に含めない");
   ok(await page.inputValue("#player-name") === savedName, "無名練習・再挑戦で保存名を消さない");
   // Real final-clear -> failed finish -> page reload -> explicit same-body retry.
   finishFailure=true;
@@ -786,6 +797,7 @@ async function main() {
   ok((await page.locator("#saved-results button").count())===0,"受領保存後は再読込しても再送操作なし");
   ok(submitRequests===failedCount+1,"受領済み結果は再送されない");
   await page.locator(".result-recovery summary").click();
+  const beforeGuestStarts = countedStarts.length;
   const beforeGuestCompetition = competitionRequests;
   const beforeGuestSubmissions = submitRequests;
   const beforeGuestResults = await page.locator("#saved-results article").count();
@@ -825,6 +837,9 @@ async function main() {
     "名前なし公式は競技番号の発行・開始・送信を行わない");
   ok(await page.locator("#saved-results article").count() === beforeGuestResults, "名前なしの結果を送信待ちに残さない");
 
+  await page.waitForFunction(async expected => await window.getTestPlayStartCount() >= expected, beforeGuestStarts + 3, { timeout: 4000 }).catch(() => {});
+  ok(countedStarts.length === beforeGuestStarts + 3 && countedStarts.every(slug => slug === "tomatoku_competition_v1"),
+    `空欄の完走・再挑戦・空白のみの開始を各1回計測（実測: ${countedStarts.length - beforeGuestStarts}）`);
   const isolated=await page.evaluate(async()=>{
     const {createIndexedResultStorage,createResultOutbox}=await import('./src/result-outbox.js');
     const storage=createIndexedResultStorage();

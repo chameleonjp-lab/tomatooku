@@ -607,6 +607,12 @@ function startPlayingAfterBoardPaint(playId) {
         return;
       }
       session.startStage(monotonicNow());
+      if (session.mode === GAME_MODE.OFFICIAL && session.stageNumber === 1) {
+        void import("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js")
+          .then(module => module.recordPlayStart("tomatoku_competition_v1"))
+          .catch(() => {});
+      }
+
       setPhase(PHASE.PLAYING);
       setBoardInputEnabled(true);
       updateHud(monotonicNow());

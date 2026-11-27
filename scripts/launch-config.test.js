@@ -52,7 +52,7 @@ assert.match(main, /loadRankingInto\("#result-ranking"\)/);
 assert.match(main, /fetchBestRanking\(30\)/);
 assert.match(
   html,
-  /公式プレイでは、プレイヤー名、操作記録、計測時間、ゲーム名、ゲームの版を送信し、サーバーで補正タイムを確認します/
+  /名前なしでも遊べます。名前を入れて公式モードを完走すると、名前と結果をランキングに公開します。補正タイムの確認に操作記録、計測時間、ゲーム名と版を送信します。/
 );
 assert.match(html, /1プレイにつき1回ランキングへ送信/);
 assert.doesNotMatch(html, /現在は記録を保存しません/);

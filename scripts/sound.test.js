@@ -133,7 +133,7 @@ assert.match(
 );
 assert.match(
   mainSource,
-  /#again-btn[\s\S]*?unlockSound\(\)[\s\S]*?startNamedGame/,
+  /#again-btn[\s\S]*?unlockSound\(\)[\s\S]*?startGame/,
   "再挑戦の操作でiPhoneの音声を再開"
 );
 assert.match(

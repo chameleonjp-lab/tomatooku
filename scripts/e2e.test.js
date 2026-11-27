@@ -493,26 +493,12 @@ async function main() {
   if(imeDiagnostic.inputDisabled || imeDiagnostic.busy!=="false") throw new Error("IME unexpectedly prepared a play: "+JSON.stringify(imeDiagnostic));
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   ok(competitionRequests === beforeImeRequests && await page.isVisible("#screen-home") && await page.locator("#player-name").isEnabled() && await page.locator("#start-official-btn").isEnabled() && await page.locator("#home-card").getAttribute("aria-busy")==="false", "Safari IME終端Enterで開始しない");
-  await page.fill("#player-name", "");
-  ok(await page.inputValue("#player-name")==="", "名前必須検査の入力を実際に空欄へ戻す");
-  await page.click("#start-official-btn");
-  ok((await page.textContent("#name-error")).length > 0, "名前必須");
-  const beforeErrorRefreshRequests = competitionRequests;
+  const beforeDraftLanguageRequests = competitionRequests;
   await page.fill("#player-name", "草稿 Draft");
   await page.selectOption("#language-select", "en");
-  ok((await page.textContent("#name-error")).trim() === "Please enter a player name", "既存エラーも英語へ再描画");
   ok(await page.inputValue("#player-name") === "草稿 Draft", "言語変更で名前草稿を変えない");
-  ok(competitionRequests === beforeErrorRefreshRequests, "エラー翻訳でプレイを発行しない");
+  ok(competitionRequests === beforeDraftLanguageRequests, "言語変更でプレイを発行しない");
   await page.selectOption("#language-select", "ja");
-  ok((await page.textContent("#name-error")).trim() === "プレイヤー名を入力してください", "エラーの原因を保って日本語へ戻す");
-
-
-  await page.fill("#player-name", "\u200B");
-  await page.click("#start-official-btn");
-  ok(
-    (await page.textContent("#name-error")).includes("入力"),
-    "不可視文字だけの名前を拒否"
-  );
 
   await page.fill("#player-name", "テスター");
 
@@ -725,11 +711,11 @@ async function main() {
   await page.waitForSelector("#screen-home.active");
 
   const playerNameLabel = page.locator('label[for="player-name"]');
-  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（公式モードのみ必須）", "名前必須の範囲を日本語で表示");
+  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（任意）", "名前が任意であることを日本語で表示");
   await page.selectOption("#language-select", "en");
-  ok((await playerNameLabel.textContent()).trim() === "Player name (required only in Official mode)", "名前必須の範囲を英語でも表示");
+  ok((await playerNameLabel.textContent()).trim() === "Player name (optional)", "名前が任意であることを英語でも表示");
   await page.selectOption("#language-select", "ja");
-  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（公式モードのみ必須）", "名前ラベルを日本語へ戻す");
+  ok((await playerNameLabel.textContent()).trim() === "プレイヤー名（任意）", "名前ラベルを日本語へ戻す");
   const savedName = await page.inputValue("#player-name");
   ok(savedName === "テスター", "名前付き公式の保存名がホームで復元される");
   await page.fill("#player-name", "");
@@ -799,6 +785,46 @@ async function main() {
   await page.waitForSelector("#saved-results article");
   ok((await page.locator("#saved-results button").count())===0,"受領保存後は再読込しても再送操作なし");
   ok(submitRequests===failedCount+1,"受領済み結果は再送されない");
+  await page.locator(".result-recovery summary").click();
+  const beforeGuestCompetition = competitionRequests;
+  const beforeGuestSubmissions = submitRequests;
+  const beforeGuestResults = await page.locator("#saved-results article").count();
+  await page.fill("#player-name", "");
+  await page.click("#start-official-btn");
+  await waitForPlaying(page);
+  const guestStageIds = [];
+  for (let index = 0; index < 3; index++) {
+    await page.waitForFunction(stageNumber =>
+      document.querySelector("#hud-stage").textContent === stageNumber + "/3" &&
+      document.querySelector("#board .cell")?.disabled === false, index + 1);
+    guestStageIds.push(await page.getAttribute("#board", "data-stage-id"));
+    await solveCurrentStage(page);
+  }
+  ok(competitionDraw.decks.some(deck => deck.slots.some(slot =>
+    slot.slice(0, 3).every((id, index) => id === guestStageIds[index]))),
+    "名前なし公式モードでも承認済みの公式3問組を出題");
+  await page.waitForSelector("#screen-result.active");
+  ok(await page.textContent("#result-mode") === "公式モード", "名前なしでも公式モードの結果を表示");
+  ok((await page.textContent("#submit-state")).includes("ランキングに公開されません"), "名前なしの結果にランキング対象外の案内を表示");
+  ok(await page.locator("#submit-state button").count() === 0, "名前なしの結果に再送ボタンを出さない");
+  // Simulate a later stored name change in another tab. This run must stay anonymous.
+  await page.evaluate(() => {
+    localStorage.setItem("tomatoku.playerName", "別タブの名前");
+    window.confirm = () => true;
+  });
+  await page.click("#again-btn");
+  await waitForPlaying(page);
+  ok(await page.getAttribute("#board", "data-mode") === "official", "再挑戦も名前なし公式モードを維持");
+  await page.click("#quit-btn");
+  await page.waitForSelector("#screen-home.active");
+  await page.fill("#player-name", "  \u3000\u200B");
+  await page.click("#start-official-btn");
+  await waitForPlaying(page);
+  ok(await page.getAttribute("#board", "data-mode") === "official", "空白と不可視文字だけでも公式モードが始まる");
+  ok(submitRequests === beforeGuestSubmissions && competitionRequests === beforeGuestCompetition,
+    "名前なし公式は競技番号の発行・開始・送信を行わない");
+  ok(await page.locator("#saved-results article").count() === beforeGuestResults, "名前なしの結果を送信待ちに残さない");
+
   const isolated=await page.evaluate(async()=>{
     const {createIndexedResultStorage,createResultOutbox}=await import('./src/result-outbox.js');
     const storage=createIndexedResultStorage();

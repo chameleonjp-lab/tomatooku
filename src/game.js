@@ -358,7 +358,7 @@ export class GameSession {
     const officialStageIds = Array.isArray(options.officialStageIds)
       ? options.officialStageIds.map(String)
       : null;
-    if (this.mode === GAME_MODE.OFFICIAL) {
+    if (this.mode === GAME_MODE.OFFICIAL && playerName) {
       if (
         !officialStageIds ||
         officialStageIds.length !== 3 ||
@@ -377,6 +377,9 @@ export class GameSession {
         throw new Error("公式モードの問題指定が問題バンクと一致しません");
       }
     } else {
+      if (this.mode === GAME_MODE.OFFICIAL && !this.competitionSets?.length) {
+        throw new Error("公式モードには承認済みの公平抽選セットが必要です");
+      }
       this.stages = selectStagesFromCompetitionSets(
         rand,
         this.stageBank,
@@ -384,6 +387,7 @@ export class GameSession {
       );
     }
     this.runToken = String(options.runToken || "");
+    this.rankingEligible = this.mode === GAME_MODE.OFFICIAL && Boolean(playerName && this.runToken);
     this.index = 0;
     this.states = this.stages.map((stage) => new StageState(stage));
     this.mistakeCount = 0;

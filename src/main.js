@@ -360,7 +360,7 @@ function initModals() {
   });
 }
 
-async function startNamedGame(name, mode) {
+async function startGame(name, mode) {
   if (startInFlight) return;
   const requestId = ++startRequestId;
   startInFlight = true;
@@ -378,11 +378,12 @@ async function startNamedGame(name, mode) {
     if (mode === GAME_MODE.OFFICIAL && randomBank.fallback) {
       throw new Error(t("公式用の問題を読み込めませんでした"));
     }
+    const needsRankingRun = mode === GAME_MODE.OFFICIAL && Boolean(name);
     const officialRun =
-      mode === GAME_MODE.OFFICIAL
+      needsRankingRun
         ? await prepareOfficialRun({ playerName: name })
         : null;
-    if (mode === GAME_MODE.OFFICIAL && officialRun?.status !== "ok") {
+    if (needsRankingRun && officialRun?.status !== "ok") {
       throw new Error(t("公式プレイ番号を発行できませんでした"));
     }
 
@@ -418,18 +419,10 @@ async function onStart(mode) {
   unlockSound();
   const input = $("#player-name");
   const name = normalizeDisplayName(input.value);
-  const error = $("#name-error");
   input.value = name;
-
-  if (!name && mode !== GAME_MODE.PRACTICE) {
-    nameError.set("プレイヤー名を入力してください");
-    input.focus();
-    return;
-  }
-
   nameError.set("");
-  if (name) savePlayerName(name);
-  await startNamedGame(name, mode);
+  if (name || mode === GAME_MODE.OFFICIAL) savePlayerName(name);
+  await startGame(name, mode);
 }
 
 function clearCountdownWork() {
@@ -506,14 +499,14 @@ function beginCountdown(name, mode, randomBank = null, officialRun = null) {
   cancelActivePlay({ goHome: false });
   resetSubmission();
 
-  if (mode === GAME_MODE.OFFICIAL) {
+  if (officialRun) {
     const playId = createPendingPlayId();
     pendingPlay = {
       playId,
       name,
       mode,
       randomBank,
-      runToken: officialRun?.runToken,
+      runToken: officialRun.runToken,
     };
     activePlayId = playId;
   } else {
@@ -777,7 +770,7 @@ function onStageClear(clearedAt = monotonicNow()) {
   const playId = session.playId;
   session.finishStage(clearedAt);
   const lastStage = session.isLastStage();
-  if (lastStage && session.mode === GAME_MODE.OFFICIAL) {
+  if (lastStage && session.rankingEligible) {
     officialSubmissionPromise = submitCompletedSession(session);
   }
   playCorrectSound();
@@ -879,10 +872,23 @@ function goToResult(playId) {
 
   setPhase(PHASE.RESULT);
 
+  renderResultSubmission(playId, completedSession, adjusted);
+  const shareMessage = t("トマトオク {mode}で補正タイム{time}秒！\n誤タップ{mistakes} / ヒント{hints}\n{url}", {
+    mode:modeLabel(completedSession.mode), time:formatCentiseconds(adjusted),
+    mistakes:breakdown.mistakeCount, hints:breakdown.hintCount, url:gameUrl()
+  });
+  $("#result-share-btn").onclick = () => shareText(shareMessage);
+}
+
+function renderResultSubmission(playId, completedSession, adjusted) {
   const stateElement = $("#submit-state");
-  if (completedSession.mode === GAME_MODE.PRACTICE) {
+  if (!completedSession.rankingEligible) {
     stateElement.className = "submit-state skipped";
-    stateElement.textContent = t("ランダム練習はランキング対象外です");
+    stateElement.textContent = completedSession.mode === GAME_MODE.PRACTICE
+      ? t("ランダム練習はランキング対象外です")
+      : t("名前なしで遊んだ結果はランキングに公開されません");
+    if (isRankingEnabled()) void loadRankingInto("#result-ranking");
+    return;
   } else if (!isSubmissionEnabled()) {
     stateElement.className = "submit-state skipped";
     stateElement.textContent = t("テスト中のため、今回の記録は保存されません");
@@ -891,15 +897,8 @@ function goToResult(playId) {
     stateElement.textContent = t("公式ランキングへ送信中…");
   }
 
-  const submissionPromise =
-    completedSession.mode === GAME_MODE.OFFICIAL
-      ? officialSubmissionPromise
-      : submitScore({ playId, mode: completedSession.mode });
   Promise.resolve(
-    submissionPromise ||
-      (completedSession.mode === GAME_MODE.OFFICIAL
-        ? submitCompletedSession(completedSession)
-        : submitScore({playId,mode:completedSession.mode}))
+    officialSubmissionPromise || submitCompletedSession(completedSession)
   ).then((result) => {
     if (
       !isActivePlay(playId) ||
@@ -924,34 +923,26 @@ function goToResult(playId) {
       return;
     }
     applySubmitResult(stateElement, result);
-    if (completedSession.mode === GAME_MODE.OFFICIAL) {
-      const storageState = document.createElement("p");
-      storageState.textContent=t(result.persisted ? "この端末に保存済み" : "端末保存を確認できません。この画面を閉じると失う可能性があります。");
-      stateElement.append(storageState);
-      if(result.status!=="ok" && result.retryable!==false){
-        const retry=document.createElement("button");retry.type="button";retry.className="btn secondary";retry.textContent=t("同じ結果を再送");
-        retry.onclick=async()=>{
-          retry.disabled=true;
-          const answer=await resultOutbox.attempt(playId,sendSavedSnapshot);
-          if(isActivePlay(playId)&&session===completedSession&&phase===PHASE.RESULT){
-            applySubmitResult(stateElement,answer.result);
-            if(answer.result.status==="ok" && isRankingEnabled())void loadRankingInto("#result-ranking");
-            const saved=document.createElement("p");saved.textContent=t(answer.persisted ? "この端末に保存済み" : "端末保存を確認できません。この画面を閉じると失う可能性があります。");stateElement.append(saved);
-            if(answer.result.status!=="ok"){retry.disabled=false;stateElement.append(retry);}
-          }
-          void refreshRecovery();
-        };
-        stateElement.append(retry);
-      }
+    const storageState = document.createElement("p");
+    storageState.textContent=t(result.persisted ? "この端末に保存済み" : "端末保存を確認できません。この画面を閉じると失う可能性があります。");
+    stateElement.append(storageState);
+    if(result.status!=="ok" && result.retryable!==false){
+      const retry=document.createElement("button");retry.type="button";retry.className="btn secondary";retry.textContent=t("同じ結果を再送");
+      retry.onclick=async()=>{
+        retry.disabled=true;
+        const answer=await resultOutbox.attempt(playId,sendSavedSnapshot);
+        if(isActivePlay(playId)&&session===completedSession&&phase===PHASE.RESULT){
+          applySubmitResult(stateElement,answer.result);
+          if(answer.result.status==="ok" && isRankingEnabled())void loadRankingInto("#result-ranking");
+          const saved=document.createElement("p");saved.textContent=t(answer.persisted ? "この端末に保存済み" : "端末保存を確認できません。この画面を閉じると失う可能性があります。");stateElement.append(saved);
+          if(answer.result.status!=="ok"){retry.disabled=false;stateElement.append(retry);}
+        }
+        void refreshRecovery();
+      };
+      stateElement.append(retry);
     }
     if (isRankingEnabled()) loadRankingInto("#result-ranking");
   });
-
-  const shareMessage = t("トマトオク {mode}で補正タイム{time}秒！\n誤タップ{mistakes} / ヒント{hints}\n{url}", {
-    mode:modeLabel(completedSession.mode), time:formatCentiseconds(adjusted),
-    mistakes:breakdown.mistakeCount, hints:breakdown.hintCount, url:gameUrl()
-  });
-  $("#result-share-btn").onclick = () => shareText(shareMessage);
 }
 
 function applySubmitResult(stateElement, result) {
@@ -1096,10 +1087,8 @@ function initResultControls() {
   $("#again-btn").addEventListener("click", () => {
     unlockSound();
     const mode = (session && session.mode) || GAME_MODE.OFFICIAL;
-    const name = mode === GAME_MODE.PRACTICE && session
-      ? session.playerName
-      : (session && session.playerName) || loadPlayerName();
-    void startNamedGame(name, mode);
+    const name = session?.playerName ?? loadPlayerName();
+    void startGame(name, mode);
   });
 
   $("#home-btn").addEventListener("click", () => {

@@ -56,7 +56,7 @@ const html=fs.readFileSync('index.html','utf8');
 assert.match(html,/id="result-detail-ranking-link"[\s\S]*?ranking\.html\?game=tomatoku_competition_v1/);
 console.log('✓ Actual practice result handler: read-only top30, exact slug, loading/empty/failure/retry and escaped names');
 // A successful manual finish retry must refresh top30, not leave the failed attempt's list.
-context.session={...session,playId:'official-test',mode:'official'};
+context.session={...session,playId:'official-test',mode:'official',rankingEligible:true};
 context.officialSubmissionPromise=Promise.resolve({status:'error',accepted:false,persisted:true});
 context.resultOutbox={attempt:async()=>({result:{status:'ok',accepted:true,score:100},persisted:true})};
 context.sendSavedSnapshot=()=>{};context.refreshRecovery=()=>{};

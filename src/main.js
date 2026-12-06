@@ -1,3 +1,4 @@
+import { prepareResultImage, clearResultImage, shareResultImage } from "./result-image.js";
 import { createResultOutbox } from "./result-outbox.js";
 import { createRecoveryView } from "./result-recovery.js";
 import { createLocalizedMessage } from "./i18n-dom.js";
@@ -135,6 +136,7 @@ function phaseScreenId(nextPhase) {
 }
 
 function setPhase(nextPhase) {
+  if (nextPhase !== PHASE.RESULT) clearResultImage();
   phase = nextPhase;
   const activeId = phaseScreenId(nextPhase);
   document.querySelectorAll(".screen").forEach((screen) => {
@@ -883,7 +885,8 @@ function goToResult(playId) {
     mode:modeLabel(completedSession.mode), time:formatCentiseconds(adjusted),
     mistakes:breakdown.mistakeCount, hints:breakdown.hintCount, url:gameUrl()
   });
-  $("#result-share-btn").onclick = () => shareText(shareMessage);
+  prepareResultImage(null, shareMessage + "\n#トマトオク #ゲーム制作", gameUrl());
+  $("#result-share-btn").onclick = () => shareResultImage(() => shareText(shareMessage));
 }
 
 function renderResultSubmission(playId, completedSession, adjusted) {

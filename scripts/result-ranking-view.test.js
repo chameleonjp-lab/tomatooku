@@ -20,7 +20,9 @@ const client=createRankingClient({
  bestRankingRpc:'get_best_score_ranking',timeoutMs:1000
 },{fetch:async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return response();}});
 const session={mode:'practice',totalStages:3,runToken:null,transcript:()=>[],resultBreakdown:()=>({elapsedMs:1000,adjustedTimeCentiseconds:100,mistakeCount:0,hintCount:0,mistakePenaltyCentiseconds:0,hintPenaltyCentiseconds:0})};
+const prepared=[];
 const context={
+ prepareResultImage(_source,text,url){prepared.push({text,url});},shareResultImage(fallback){return fallback();},
  $:get,session,phase:'playing',PHASE:{RESULT:'result'},GAME_MODE:{OFFICIAL:'official',PRACTICE:'practice'},
  isActivePlay:()=>true,clearAsyncWork(){},monotonicNow:()=>1000,formatCentiseconds,formatTime,
  renderStageTimes(){},setPhase(value){context.phase=value},isSubmissionEnabled:()=>true,isRankingEnabled:()=>true,isConfigured:()=>true,
@@ -33,6 +35,9 @@ vm.createContext(context);vm.runInContext(code,context);
 context.goToResult('practice-play');
 await new Promise(resolve=>setImmediate(resolve));
 assert.match(get('#submit-state').textContent,/ランキング対象外/);
+assert.equal(prepared.length,1,'finished practice prepares a single share card');
+assert.equal(prepared[0].url,'https://example.invalid/game');
+assert.match(prepared[0].text,/1\.00秒/);
 assert.equal(requests.length,1,'practice result loads the existing official ranking');
 assert.match(requests[0].url,/\/rest\/v1\/rpc\/get_best_score_ranking$/);
 assert.deepEqual(requests[0].body,{p_game_slug:'tomatoku_competition_v1',p_limit:30},'read request contains no name or score');

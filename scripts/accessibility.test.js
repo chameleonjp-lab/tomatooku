@@ -23,7 +23,13 @@ assert.match(html, /href="\.\/src\/accessibility\.css"/);
 assert.match(html, /aria-labelledby="howto-title"/);
 assert.match(html, /aria-labelledby="tutorial-title"/);
 assert.match(html, /role="progressbar"/);
-assert.equal((html.match(/rel="noopener noreferrer"/g) || []).length, 4);
+const externalTabAnchors = [...html.matchAll(/<a\b[^>]*\btarget="_blank"[^>]*>/g)].map(([tag]) => tag);
+assert.equal(externalTabAnchors.length, 5);
+assert.ok(externalTabAnchors.some((tag) => /\bid="result-png-post"/.test(tag)));
+for (const tag of externalTabAnchors) {
+  const rel = tag.match(/\brel="([^"]+)"/)?.[1].split(/\s+/) || [];
+  assert.ok(rel.includes("noopener") && rel.includes("noreferrer"), tag);
+}
 
 assert.match(css, /:focus-visible/);
 assert.match(css, /prefers-reduced-motion:\s*reduce/);

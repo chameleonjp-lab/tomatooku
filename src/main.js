@@ -51,7 +51,7 @@ const GAME_URL = "https://chameleonjp-lab.github.io/tomatooku/";
 const ANONYMOUS_START_BATCH = false; // Enable only after private SQL and Lab read reconciliation.
 const legacyStartModule = () => import("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
 const anonymousStarts = connectAnonymousStarts(window,
-  isConfigured() ? new URL("/rest/v1/rpc/tomatoku_record_guest_start_batch_v1", CONFIG.supabaseUrl) : undefined,
+  isConfigured() ? new URL("rest/v1/rpc/tomatoku_record_guest_start_batch_v1", new URL(CONFIG.supabaseUrl).origin + "/") : undefined,
   CONFIG.supabasePublishableKey);
 // The shared module reloads its already-owned V1 queue without minting new plays.
 if (ANONYMOUS_START_BATCH) void legacyStartModule().catch(() => {});

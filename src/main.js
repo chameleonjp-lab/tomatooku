@@ -1,3 +1,4 @@
+import { connectAnonymousStarts, startOwner } from "./anonymous-start-batch.js";
 import { prepareResultImage, clearResultImage, shareResultImage } from "./result-image.js";
 import { createResultOutbox } from "./result-outbox.js";
 import { createRecoveryView } from "./result-recovery.js";
@@ -22,6 +23,7 @@ import {
 import {
   submitScore,
   CLIENT_VERSION,
+  CONFIG,
   prepareOfficialRun,
   beginOfficialRun,
   fetchBestRanking,
@@ -46,6 +48,13 @@ import {
 
 const PLAYER_KEY = "tomatoku.playerName";
 const GAME_URL = "https://chameleonjp-lab.github.io/tomatooku/";
+const ANONYMOUS_START_BATCH = false; // Enable only after private SQL and Lab read reconciliation.
+const legacyStartModule = () => import("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
+const anonymousStarts = connectAnonymousStarts(window,
+  isConfigured() ? new URL("rest/v1/rpc/tomatoku_record_guest_start_batch_v1", new URL(CONFIG.supabaseUrl).origin + "/") : undefined,
+  CONFIG.supabasePublishableKey);
+// The shared module reloads its already-owned V1 queue without minting new plays.
+if (ANONYMOUS_START_BATCH) void legacyStartModule().catch(() => {});
 const COUNTDOWN_STEPS = [
   { label: "3", durationMs: 650 },
   { label: "2", durationMs: 650 },
@@ -609,10 +618,21 @@ function startPlayingAfterBoardPaint(playId) {
         return;
       }
       session.startStage(monotonicNow());
-      if (session.mode === GAME_MODE.OFFICIAL && session.stageNumber === 1) {
-        void import("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js")
+      const counter = startOwner({
+        enabled: ANONYMOUS_START_BATCH,
+        official: session.mode === GAME_MODE.OFFICIAL,
+        stage: session.stageNumber,
+        runToken: session.runToken,
+        name: session.playerName,
+      });
+      if (counter === "legacy") {
+        void legacyStartModule()
           .then(module => module.recordPlayStart("tomatoku_competition_v1"))
           .catch(() => {});
+      } else if (counter === "guest") {
+        // Flag stays fixed for the lifetime of this page. A failed guest write
+        // never falls back to a legacy random UUID.
+        anonymousStarts?.record(playId);
       }
 
       setPhase(PHASE.PLAYING);

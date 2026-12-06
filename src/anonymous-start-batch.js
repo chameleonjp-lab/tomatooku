@@ -1,0 +1,113 @@
+export const competitionSlug = 'tomatoku_competition_v1';
+export const guestPrefix = 'tomatooku:anonymous-start-batch:v1:';
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const minute = 60000;
+const tokyoDay = time => new Date(time + 9 * 3600000).toISOString().slice(0, 10);
+const valid = record => record && uuid.test(record.id) && Number.isSafeInteger(record.at) && record.at >= 0 &&
+  Number.isSafeInteger(record.due) && ['pending','confirmed','held'].includes(record.status);
+
+export function startOwner({ enabled = false, official, stage, runToken, name }) {
+  if (!official || stage !== 1) return 'none';
+  if (!enabled) return 'legacy';
+  if (runToken) return 'verified';
+  return name ? 'none' : 'guest';
+}
+
+export function createAnonymousStarts({ storage, send, clock = Date.now, locks, jitter = Math.random, report = () => {} }) {
+  const unsaved = new Map();
+  let inFlight;
+  function write(record) {
+    try {
+      if (!storage) throw Error('storage unavailable');
+      storage.setItem(guestPrefix + record.id, JSON.stringify(record));
+      unsaved.delete(record.id);
+      return true;
+    } catch {
+      unsaved.set(record.id, record);
+      report('guest_receipt_not_durable');
+      return false;
+    }
+  }
+  const load = key => {
+    try { return JSON.parse(storage?.getItem(key) ?? 'null'); }
+    catch { report('guest_receipt_unreadable'); return null; }
+  };
+  function record(id, at = clock()) {
+    if (!uuid.test(id) || !Number.isSafeInteger(at) || at < 0) { report('guest_receipt_identity_invalid'); return false; }
+    id = id.toLowerCase();
+    const previous = load(guestPrefix + id) ?? unsaved.get(id);
+    if (valid(previous)) return true;
+    return write({ id, at, due: at + minute, fails: 0, status:'pending' });
+  }
+  async function oneBatch(urgent) {
+    // A failed durable write stays in memory and is not transmitted. Retry the
+    // write before any network operation; never switch to the legacy endpoint.
+    for (const entry of [...unsaved.values()]) {
+      const persisted = load(guestPrefix + entry.id);
+      if (valid(persisted) && persisted.status !== 'pending') unsaved.delete(entry.id);
+      else write(entry);
+    }
+    let keys;
+    try { keys = Array.from({ length: storage?.length ?? 0 }, (_, i) => storage.key(i)); }
+    catch { report('guest_receipt_unreadable'); return; }
+    const candidates = keys.filter(k => k?.startsWith(guestPrefix)).map(load).filter(valid)
+      .filter(x => x.status === 'pending' && (x.due <= clock() || (urgent && !x.fails)))
+      .sort((a, b) => a.at - b.at).slice(0, 24);
+    if (!candidates.length) return;
+    let reply;
+    try {
+      reply = await send({ p_receipts: candidates.map(x => ({ id:x.id, play_day:tokyoDay(x.at) })) }, urgent);
+    } catch { /* unknown outcome: same receipts stay queued */ }
+    for (const entry of candidates) {
+      const latest = load(guestPrefix + entry.id);
+      if (!valid(latest) || latest.status !== 'pending' || latest.at !== entry.at) continue;
+      const outcome = reply?.items?.[entry.id];
+      if (reply?.status === 'processed' && outcome === 'accepted') write({ ...latest, status:'confirmed' });
+      else if (reply?.status === 'processed' && outcome === 'invalid') write({ ...latest, status:'held' });
+      else {
+        const fails = Math.min(8, latest.fails + 1);
+        const backoff = Math.min(900000, minute * 2 ** (fails - 1)) * (1 + 0.25 * jitter());
+        const wait = Number.isSafeInteger(reply?.retry_after_seconds) && reply.retry_after_seconds > 0
+          ? 1000 * Math.min(3600, reply.retry_after_seconds) : 0;
+        write({ ...latest, fails, due: clock() + Math.max(wait, backoff) });
+      }
+    }
+  }
+  function flush(urgent = false) {
+    if (inFlight) return inFlight;
+    inFlight = Promise.resolve().then(() => locks
+      ? locks.request(guestPrefix, {ifAvailable:true}, lock => lock ? oneBatch(urgent) : undefined)
+      : oneBatch(urgent)).catch(() => report('guest_receipt_deferred')).finally(() => { inFlight = undefined; });
+    return inFlight;
+  }
+  return { record, flush };
+}
+
+export function inOfficialGame(location) {
+  return location?.origin === 'https://chameleonjp-lab.github.io' && location.pathname.startsWith('/tomatooku/');
+}
+
+export function connectAnonymousStarts(window, endpoint, publishableKey) {
+  if (!inOfficialGame(window?.location)) return;
+  let storage; try { storage = window.localStorage; } catch { /* report deferred storage */ }
+  const service = createAnonymousStarts({ storage, locks: window.navigator.locks,
+    report: code => window.dispatchEvent(new CustomEvent('tomatoku-start-count-warning',{detail:{code}})),
+    send: async (body, urgent) => {
+    if (!endpoint) throw Error('Guest receipt endpoint unavailable');
+    const response = await window.fetch(endpoint, {
+      method:'POST', keepalive:urgent, redirect:'error', credentials:'omit',
+      headers:{ apikey:publishableKey, 'content-type':'application/json', accept:'application/json' },
+      signal:globalThis.AbortSignal?.timeout?.(8000), body:JSON.stringify(body),
+    });
+    if (!response.ok) throw Error('guest receipt request failed');
+    return response.json();
+  }});
+  const visible = () => { if (!window.document.hidden) void service.flush(); };
+  window.addEventListener('online',visible);
+  window.addEventListener('pageshow',visible);
+  window.addEventListener('pagehide',() => void service.flush(true));
+  window.document.addEventListener('visibilitychange',() => window.document.hidden ? void service.flush(true) : visible());
+  window.setInterval(visible,10000);
+  visible();
+  return service;
+}

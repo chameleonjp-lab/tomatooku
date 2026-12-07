@@ -51,3 +51,39 @@ test('no network on nondurable write, held invalid payload is not erased',async(
   assert.equal(JSON.parse(local.getItem(guestPrefix+ident(1))).status,'held');
   await service.flush(true);assert.equal(requests,1);
 });
+
+test('another tab closing cannot send the next packet until one minute after acceptance', async () => {
+  const map = new Map(), calls = [];
+  let now = Date.parse('2026-12-07T14:59:59Z');
+  const initial = now;
+  const storage = {
+    get length() { return map.size; }, key: i => [...map.keys()][i],
+    getItem: key => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
+  };
+  let held = false;
+  const locks = { async request(_key, _options, callback) {
+    if (held) return callback(null);
+    held = true;
+    try { return await callback({}); } finally { held = false; }
+  } };
+  const send = async body => {
+    calls.push(body.p_receipts);
+    return { status:'processed', items:Object.fromEntries(body.p_receipts.map(r => [r.id, 'accepted'])) };
+  };
+  const a = createAnonymousStarts({ storage, send, clock:() => now, locks });
+  const reopen = () => createAnonymousStarts({ storage, send, clock:() => now, locks });
+  const id = i => '10000000-0000-4000-8000-' + String(i).padStart(12, '0');
+  for (let i = 0; i < 25; i++) assert.equal(a.record(id(i), initial + 100 * i), true);
+  await a.flush(true);
+  assert.equal(calls[0].length, 24);
+  now = initial + 4_000;
+  await reopen().flush(true);
+  now = initial + 59_999;
+  await reopen().flush(true);
+  assert.equal(calls.length, 1);
+  now = initial + 60_000;
+  await reopen().flush(true);
+  assert.deepEqual(calls[1], [{ id:id(24), play_day:'2026-12-08' }]);
+  assert.equal(new Set(calls.flat().map(r => r.id)).size, 25);
+});

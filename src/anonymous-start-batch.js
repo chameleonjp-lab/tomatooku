@@ -2,6 +2,7 @@ export const competitionSlug = 'tomatoku_competition_v1';
 export const guestPrefix = 'tomatooku:anonymous-start-batch:v1:';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const minute = 60000;
+const acceptedKey = guestPrefix + 'last-accepted-at';
 const tokyoDay = time => new Date(time + 9 * 3600000).toISOString().slice(0, 10);
 const valid = record => record && uuid.test(record.id) && Number.isSafeInteger(record.at) && record.at >= 0 &&
   Number.isSafeInteger(record.due) && ['pending','confirmed','held'].includes(record.status);
@@ -15,7 +16,7 @@ export function startOwner({ enabled = false, official, stage, runToken, name })
 
 export function createAnonymousStarts({ storage, send, clock = Date.now, locks, jitter = Math.random, report = () => {} }) {
   const unsaved = new Map();
-  let inFlight;
+  let inFlight, lastAcceptedAt;
   function write(record) {
     try {
       if (!storage) throw Error('storage unavailable');
@@ -50,6 +51,10 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     let keys;
     try { keys = Array.from({ length: storage?.length ?? 0 }, (_, i) => storage.key(i)); }
     catch { report('guest_receipt_unreadable'); return; }
+    // Do not let another tab's close skip the interval after a successful batch.
+    const storedAccepted = load(acceptedKey);
+    const latestAccepted = Math.max(lastAcceptedAt ?? -1, Number.isSafeInteger(storedAccepted) && storedAccepted >= 0 ? storedAccepted : -1);
+    if (latestAccepted >= 0 && clock() < latestAccepted + minute) return;
     const candidates = keys.filter(k => k?.startsWith(guestPrefix)).map(load).filter(valid)
       .filter(x => x.status === 'pending' && (x.due <= clock() || (urgent && !x.fails)))
       .sort((a, b) => a.at - b.at).slice(0, 24);
@@ -58,6 +63,11 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     try {
       reply = await send({ p_receipts: candidates.map(x => ({ id:x.id, play_day:tokyoDay(x.at) })) }, urgent);
     } catch { /* unknown outcome: same receipts stay queued */ }
+    if (reply?.status === 'processed' && candidates.some(entry => reply.items?.[entry.id] === 'accepted')) {
+      lastAcceptedAt = clock();
+      try { storage.setItem(acceptedKey, JSON.stringify(lastAcceptedAt)); }
+      catch { report('guest_receipt_interval_not_durable'); }
+    }
     for (const entry of candidates) {
       const latest = load(guestPrefix + entry.id);
       if (!valid(latest) || latest.status !== 'pending' || latest.at !== entry.at) continue;

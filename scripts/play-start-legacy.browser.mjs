@@ -6,7 +6,7 @@ const engine=process.env.PW_BROWSER==="webkit"?webkit:chromium;
 const origin="https://chameleonjp-lab.github.io", same=origin+"/tomatooku/";
 const keyPrefix="chameleonjp-lab:pre-client-start:v1:tomatoku_competition_v1:";
 const expected=1796914799000;
-const sourceFiles=new Set(["start-capture.js","start-handoff.js","start-backup.js"]);
+const mime={js:"text/javascript",html:"text/html",json:"application/json",css:"text/css",svg:"image/svg+xml",png:"image/png"};
 const browser=await engine.launch(engine===chromium&&process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]}:{});
 try {
  const context=await browser.newContext({serviceWorkers:"block"});
@@ -26,11 +26,15 @@ try {
         batchOnlyProtocol:1,durable:(slug,o)=>globalThis.receive({slug,...o})
       });`});
    }
-   if(url.pathname==="/tomatooku/"||url.pathname==="/not-tomatooku/")return route.fulfill({
-     contentType:"text/html",body:`<script type="module">import {createTomatoLegacyStartCapture} from "/tomatooku/start-capture.js";window.capture=createTomatoLegacyStartCapture();</script>`
+   if(url.pathname==="/not-tomatooku/")return route.fulfill({
+     contentType:"text/html",body:`<script type="module">import {createTomatoLegacyStartCapture} from "/tomatooku/src/start-capture.js";window.capture=createTomatoLegacyStartCapture();</script>`
    });
-   const filename=url.pathname.split("/").at(-1);
-   if(url.pathname==="/tomatooku/"+filename&&sourceFiles.has(filename))return route.fulfill({contentType:"text/javascript",body:await readFile(new URL("../src/"+filename,import.meta.url))});
+   if(url.pathname.startsWith("/tomatooku/")){
+    const file=url.pathname.slice("/tomatooku/".length)||"index.html";
+    if(!/^[a-zA-Z0-9_./-]+$/.test(file)||file.split("/").includes(".."))return route.abort();
+    try {return route.fulfill({contentType:mime[file.split(".").at(-1)]||"application/octet-stream",body:await readFile(new URL("../"+file,import.meta.url))});}
+    catch {return route.abort();}
+   }
    return route.abort();
  });
  await context.exposeFunction("receive",x=>{seen.push(x);return true;});
@@ -48,9 +52,18 @@ try {
  assert.equal(await foreign.evaluate(()=>window.capture.enabled),false);
  await foreign.close();
  const first=await context.newPage();await first.goto(same);
- await first.waitForFunction(()=>window.capture);
- assert.equal(await first.evaluate(()=>window.capture.enabled),true,"published page should preserve a start before the shared module loads");
- await first.evaluate(()=>window.capture.recordStart());
+ const playing=()=>first.waitForFunction(()=>{
+   const cell=document.querySelector("#screen-game.active #board .cell");
+   return cell&&!cell.disabled;
+ });
+ await first.locator("#start-practice-btn").click();
+ await playing();
+ assert.equal(blockedImports,0,"practice must not attempt to report a start");
+ await first.reload();
+ await first.locator("#start-official-btn").click();
+ await first.locator("#screen-countdown.active").waitFor();
+ assert.equal(blockedImports,0,"countdown must not attempt to report a start");
+ await playing();
  await first.waitForFunction(async prefix=>{
    const result=await new Promise((resolve,reject)=>{
     const open=indexedDB.open("chameleonjp-lab:pre-client-start-backup:v1:tomatoku_competition_v1");
@@ -82,18 +95,18 @@ try {
  assert.equal(blockedImports,1,"shared module must actually fail before the tab is closed");
  await first.close();
  receiver="old";
- const oldTab=await context.newPage();await oldTab.goto(same);await oldTab.waitForFunction(()=>window.capture);
+ const oldTab=await context.newPage();await oldTab.goto(same);await oldTab.locator("#start-official-btn").waitFor();
  for(let i=0;i<100&&!oldImports;i++)await new Promise(r=>setTimeout(r,20));
  assert.ok(oldImports>0,"the old shared reader must actually be loaded");
  await oldTab.close();
  assert.equal(oldCalls,0,"the old reader cannot take ownership of the queued record");
  receiver="current";
- const second=await context.newPage();await second.goto(same);await second.waitForFunction(()=>window.capture);
+ const second=await context.newPage();await second.goto(same);await second.locator("#start-official-btn").waitFor();
  for(let i=0;i<100&&seen.length===0;i++)await new Promise(r=>setTimeout(r,20));
  assert.equal(seen.length,1);
  assert.deepEqual(seen[0],{slug:"tomatoku_competition_v1",id:saved[0].id,startedAt:expected,legacyOwned:true});
  assert.match(seen[0].id,/^[0-9a-f-]{36}$/);
- await second.reload();await second.waitForFunction(()=>window.capture);
+ await second.reload();await second.locator("#start-official-btn").waitFor();
  await second.evaluate(()=>window.dispatchEvent(new Event("online")));
  await second.waitForTimeout(150);
  assert.equal(seen.length,1,"the acknowledged start must not be handed off again after reload");

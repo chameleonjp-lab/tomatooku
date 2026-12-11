@@ -1,3 +1,4 @@
+import { createGuestStartBackup } from './anonymous-start-backup.js';
 export const competitionSlug = 'tomatoku_competition_v1';
 export const guestPrefix = 'tomatooku:anonymous-start-batch:v1:';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -18,22 +19,49 @@ export function startOwner({ enabled = false, official, stage, runToken, name })
   return name ? 'none' : 'guest';
 }
 
-export function createAnonymousStarts({ storage, send, clock = Date.now, locks, jitter = Math.random, report = () => {} }) {
-  const unsaved = new Map();
+export function createAnonymousStarts({ storage, backup, send, clock = Date.now, locks, jitter = Math.random, report = () => {} }) {
+  const unsaved = new Map(), pendingWrites = new Map(), backed = new Set();
   let inFlight, lastAcceptedAt, transportHoldUntil;
+  function mergeReceipt(current,incoming){
+    if(!valid(current)||current.id!==incoming.id||current.at!==incoming.at)return null;
+    if(current.status!=='pending')return current;
+    if(incoming.status!=='pending')return incoming;
+    return {...current,due:Math.max(current.due,incoming.due),fails:Math.max(current.fails,incoming.fails)};
+  }
   function write(record) {
+    let durable=false;
+    const key=guestPrefix+record.id;
     try {
-      if (!storage) throw Error('storage unavailable');
-      const key = guestPrefix + record.id, raw = JSON.stringify(record);
-      storage.setItem(key, raw);
-      if (storage.getItem(key) !== raw) throw Error('receipt write did not persist');
-      unsaved.delete(record.id);
-      return true;
-    } catch {
-      unsaved.set(record.id, record);
-      report('guest_receipt_not_durable');
-      return false;
-    }
+      if(!storage)throw Error('storage unavailable');
+      const raw=JSON.stringify(record);
+      storage.setItem(key,raw);
+      if(storage.getItem(key)!==raw)throw Error('receipt write did not persist');
+      durable=true;
+    }catch{report('guest_receipt_not_durable');}
+    if(backup&&(!durable||backed.has(key))){
+      unsaved.set(record.id,record);
+      const preceding=pendingWrites.get(key);
+      const writing=Promise.resolve(preceding).then(()=>backup.update(key,record,mergeReceipt)).then(saved=>{
+        if(saved){
+          backed.add(key);
+          if(unsaved.get(record.id)===record)unsaved.delete(record.id);
+        }else report('guest_receipt_identity_conflict');
+      }).catch(()=>report('guest_receipt_backup_failed')).finally(()=>{
+        if(pendingWrites.get(key)===writing)pendingWrites.delete(key);
+      });
+      pendingWrites.set(key,writing);
+    } else if(durable)unsaved.delete(record.id);
+    else unsaved.set(record.id,record);
+    return durable;
+  }
+  async function writeMeta(key,value){
+    let durable=false;
+    try{
+      const raw=JSON.stringify(value);
+      storage.setItem(key,raw);durable=storage.getItem(key)===raw;
+    }catch{}
+    if(backup)try{await backup.update(key,value,(old,next)=>Number.isSafeInteger(old)?Math.max(old,next):next);durable=true;}catch{}
+    if(!durable)report('guest_receipt_interval_not_durable');
   }
   const load = key => {
     try { return JSON.parse(storage?.getItem(key) ?? 'null'); }
@@ -47,25 +75,45 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     return write({ id, at, due: at + minute, fails: 0, status:'pending' });
   }
   async function oneBatch(urgent) {
-    // A failed durable write stays in memory and is not transmitted. Retry the
-    // write before any network operation; never switch to the legacy endpoint.
-    for (const entry of [...unsaved.values()]) {
-      const persisted = load(guestPrefix + entry.id);
-      if (valid(persisted) && persisted.status !== 'pending') unsaved.delete(entry.id);
-      else write(entry);
+    // Save volatile attempts before forming any packet; only durable rows
+    // may reach the receiver. Cross-route disagreement is kept for review.
+    for(const entry of [...unsaved.values()]){
+      const persisted=load(guestPrefix+entry.id);
+      if(valid(persisted)&&(persisted.status!=='pending'||persisted.at!==entry.at)){
+        if(persisted.at===entry.at)unsaved.delete(entry.id);
+        else report('guest_receipt_identity_conflict');
+      }else if(!pendingWrites.has(guestPrefix+entry.id))write(entry);
     }
-    let keys;
-    try { keys = Array.from({ length: storage?.length ?? 0 }, (_, i) => storage.key(i)); }
-    catch { report('guest_receipt_unreadable'); return; }
-    // Do not let another tab's close skip the interval after a successful batch.
-    const storedAccepted = load(acceptedKey);
-    const latestAccepted = Math.max(lastAcceptedAt ?? -1, Number.isSafeInteger(storedAccepted) && storedAccepted >= 0 ? storedAccepted : -1);
-    if (latestAccepted >= 0 && clock() < latestAccepted + minute) return;
-    const heldUntil = load(retryHoldKey);
-    if (clock() < Math.max(transportHoldUntil ?? 0, Number.isSafeInteger(heldUntil) ? heldUntil : 0)) return;
-    const candidates = keys.filter(k => k?.startsWith(guestPrefix)).map(load).filter(valid)
-      .filter(x => x.status === 'pending' && (x.due <= clock() || (urgent && !x.fails)))
-      .sort((a, b) => a.at - b.at).slice(0, 24);
+    await Promise.all([...pendingWrites.values()]);
+    let keys=[];
+    try{keys=Array.from({length:storage?.length??0},(_,i)=>storage.key(i));}
+    catch{report('guest_receipt_unreadable');}
+    const records=new Map(), conflicts=new Set(), markers=new Map();
+    const put=(key,value)=>{
+      if(key===acceptedKey||key===retryHoldKey){
+        if(Number.isSafeInteger(value)&&value>=0)markers.set(key,Math.max(markers.get(key)??0,value));
+      }else if(valid(value)&&key===guestPrefix+value.id&&!conflicts.has(key)){
+        const prior=records.get(key);
+        const row=prior?mergeReceipt(prior,value):value;
+        if(row)records.set(key,row);
+        else{conflicts.add(key);records.delete(key);report('guest_receipt_identity_conflict');}
+      }
+    };
+    for(const key of keys)if(key?.startsWith(guestPrefix))put(key,load(key));
+    if(backup){
+      try{
+        for(const [key,value] of await backup.list()){
+          backed.add(key);put(key,value);
+        }
+      }catch{report('guest_receipt_backup_unreadable');return;}
+    }
+    // A different tab cannot bypass an accepted batch or an explicit HTTP hold.
+    const latestAccepted=Math.max(lastAcceptedAt??-1,markers.get(acceptedKey)??-1);
+    if(latestAccepted>=0&&clock()<latestAccepted+minute)return;
+    if(clock()<Math.max(transportHoldUntil??0,markers.get(retryHoldKey)??0))return;
+    const candidates=[...records.values()]
+      .filter(x=>x.status==='pending'&&(x.due<=clock()||(urgent&&!x.fails)))
+      .sort((a,b)=>a.at-b.at).slice(0,24);
     if (!candidates.length) return;
     let reply;
     try {
@@ -75,17 +123,17 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
       ? 1000 * Math.min(3600, reply.retry_after_seconds) : 0;
     if (reply?.transportRetry === true && retryWait > 0) {
       transportHoldUntil = Math.max(transportHoldUntil ?? 0, clock() + retryWait);
-      try { storage.setItem(retryHoldKey, JSON.stringify(transportHoldUntil)); }
-      catch { report('guest_receipt_transport_hold_not_durable'); }
+      await writeMeta(retryHoldKey,transportHoldUntil);
     }
     if (reply?.status === 'processed' && candidates.some(entry => reply.items?.[entry.id] === 'accepted')) {
       lastAcceptedAt = clock();
-      try { storage.setItem(acceptedKey, JSON.stringify(lastAcceptedAt)); }
-      catch { report('guest_receipt_interval_not_durable'); }
+      await writeMeta(acceptedKey,lastAcceptedAt);
     }
     for (const entry of candidates) {
-      const latest = load(guestPrefix + entry.id);
-      if (!valid(latest) || latest.status !== 'pending' || latest.at !== entry.at) continue;
+      const local = load(guestPrefix + entry.id);
+      // Don't change a newer terminal receipt or another recovered identity.
+      if (valid(local) && (local.status !== 'pending' || local.at !== entry.at)) continue;
+      const latest = valid(local) ? mergeReceipt(entry,local) : entry;
       const outcome = reply?.items?.[entry.id];
       if (reply?.status === 'processed' && outcome === 'accepted') write({ ...latest, status:'confirmed' });
       else if (reply?.status === 'processed' && outcome === 'invalid') write({ ...latest, status:'held' });
@@ -95,6 +143,7 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
         write({ ...latest, fails, due: Math.ceil(clock() + Math.max(retryWait, backoff)) });
       }
     }
+    await Promise.all([...pendingWrites.values()]);
   }
   function flush(urgent = false) {
     if (inFlight) return inFlight;
@@ -149,7 +198,8 @@ async function sendAnonymousStartBatch(window, endpoint, publishableKey, body, u
 export function connectAnonymousStarts(window, endpoint, publishableKey) {
   if (!inOfficialGame(window?.location)) return;
   let storage; try { storage = window.localStorage; } catch { /* report deferred storage */ }
-  const service = createAnonymousStarts({ storage, locks: window.navigator.locks,
+  let backup;try{backup=createGuestStartBackup(window.indexedDB);}catch{}
+  const service = createAnonymousStarts({ storage, backup, locks: window.navigator.locks,
     report: code => window.dispatchEvent(new CustomEvent('tomatoku-start-count-warning',{detail:{code}})),
     send: (body, urgent) => sendAnonymousStartBatch(window, endpoint, publishableKey, body, urgent),
   });

@@ -63,6 +63,10 @@ jobs:
 
       - name: Run review tool iPhone SE E2E
         run: npm run e2e:review
+      - name: Verify anonymous start backup in Chromium and WebKit
+        run: |
+          node scripts/anonymous-start-backup.browser.mjs
+          BROWSER_ENGINE=webkit node scripts/anonymous-start-backup.browser.mjs
 
       - name: Run practice final bank iPhone SE E2E
         run: npm run e2e:practice-bank

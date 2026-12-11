@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAnonymousStarts, startOwner, guestPrefix, inOfficialGame } from '../src/anonymous-start-batch.js';
+import { connectAnonymousStarts, createAnonymousStarts, startOwner, guestPrefix, inOfficialGame } from '../src/anonymous-start-batch.js';
 const ident = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const memory = () => {
   const rows = new Map();
@@ -86,4 +86,71 @@ test('another tab closing cannot send the next packet until one minute after acc
   await reopen().flush(true);
   assert.deepEqual(calls[1], [{ id:id(24), play_day:'2026-12-08' }]);
   assert.equal(new Set(calls.flat().map(r => r.id)).size, 25);
+});
+
+test('fractional backoff does not strand current or already stored receipts',async()=>{
+ const storage=memory(),key=guestPrefix+ident(3),t=1796569199000;
+ let now=t,calls=[];
+ const send=async body=>{
+   calls.push(body.p_receipts);
+   return calls.length===1?null:{status:'processed',items:Object.fromEntries(body.p_receipts.map(x=>[x.id,'accepted']))};
+ };
+ const open=()=>createAnonymousStarts({storage,send,clock:()=>now,jitter:()=>0.1234567});
+ const first=open();first.record(ident(3));await first.flush(true);
+ const saved=JSON.parse(storage.getItem(key));
+ assert.equal(Number.isSafeInteger(saved.due),true);
+ // Older browser builds wrote fractional due values. Keep those receipts.
+ storage.setItem(key,JSON.stringify({...saved,due:saved.due-0.25}));
+ now=saved.due-1;await open().flush();assert.equal(calls.length,1);
+ now=saved.due;await open().flush();
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[1],calls[0]);
+ assert.equal(JSON.parse(storage.getItem(key)).status,'confirmed');
+});
+const officialWindow=(storage,fetch,extra={})=>({
+ location:{origin:'https://chameleonjp-lab.github.io',pathname:'/tomatooku/'},
+ localStorage:storage,fetch,navigator:{},document:{addEventListener(){}},
+ addEventListener(){},setInterval(){},setTimeout,clearTimeout,AbortController,...extra,
+});
+for(const status of [429,503]){
+ test('HTTP '+status+' Retry-After stays effective after reopening',async t=>{
+   let now=Date.parse('2026-12-06T14:59:59Z');
+   t.mock.method(Date,'now',()=>now);
+   const storage=memory(),calls=[];
+   const read=async(_endpoint,options)=>{
+     calls.push(JSON.parse(options.body));
+     if(calls.length===1)return {ok:false,status,headers:{get:name=>
+       name==='Retry-After'?(status===429?'600':new Date(now+600000).toUTCString()):null}};
+     return {ok:true,json:async()=>({status:'processed',items:{[ident(4)]:'accepted'}})};
+   };
+   const open=()=>connectAnonymousStarts(officialWindow(storage,read),'https://example.invalid/fixture','unused');
+   const first=open();await first.flush();
+   first.record(ident(4));await first.flush(true);
+   const due=JSON.parse(storage.getItem(guestPrefix+ident(4))).due;
+   assert.equal(due,now+600000);
+   now=due-1;await open().flush(true);assert.equal(calls.length,1);
+   now=due;await open().flush();
+   assert.deepEqual(calls,[{p_receipts:[{id:ident(4),play_day:'2026-12-06'}]},{p_receipts:[{id:ident(4),play_day:'2026-12-06'}]}]);
+ });
+}
+test('a response body timeout releases the sender and retains the unacknowledged receipt',async t=>{
+ let now=1796569199000,expire,cleared=0,aborted=false;
+ t.mock.method(Date,'now',()=>now);
+ const storage=memory();
+ let enterBody;
+ const pending=new Promise(resolve=>{enterBody=resolve;});
+ const fetch=async(_url,options)=>{
+   options.signal.addEventListener('abort',()=>{aborted=true;});
+   return {ok:true,json:()=>{enterBody();return new Promise(()=>{});}};
+ };
+ const service=connectAnonymousStarts(officialWindow(storage,fetch,{
+   setTimeout(fn,ms){assert.equal(ms,8000);expire=fn;return 1;},
+   clearTimeout(){cleared++;},
+ }),'https://example.invalid/fixture','unused');
+ await service.flush();service.record(ident(5));
+ const wait=service.flush(true);await pending;
+ now+=8000;expire();await wait;
+ assert.equal(aborted,true);assert.equal(cleared,1);
+ const row=JSON.parse(storage.getItem(guestPrefix+ident(5)));
+ assert.equal(row.status,'pending');assert.equal(row.fails,1);assert.ok(row.due>now);
 });

@@ -5,7 +5,8 @@ const minute = 60000;
 const acceptedKey = guestPrefix + 'last-accepted-at';
 const tokyoDay = time => new Date(time + 9 * 3600000).toISOString().slice(0, 10);
 const valid = record => record && uuid.test(record.id) && Number.isSafeInteger(record.at) && record.at >= 0 &&
-  Number.isSafeInteger(record.due) && ['pending','confirmed','held'].includes(record.status);
+  Number.isFinite(record.due) && record.due >= 0 && Number.isSafeInteger(Math.ceil(record.due)) &&
+  Number.isSafeInteger(record.fails) && record.fails >= 0 && record.fails <= 8 && ['pending','confirmed','held'].includes(record.status);
 
 export function startOwner({ enabled = false, official, stage, runToken, name }) {
   if (!official || stage !== 1) return 'none';
@@ -79,7 +80,7 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
         const backoff = Math.min(900000, minute * 2 ** (fails - 1)) * (1 + 0.25 * jitter());
         const wait = Number.isSafeInteger(reply?.retry_after_seconds) && reply.retry_after_seconds > 0
           ? 1000 * Math.min(3600, reply.retry_after_seconds) : 0;
-        write({ ...latest, fails, due: clock() + Math.max(wait, backoff) });
+        write({ ...latest, fails, due: Math.ceil(clock() + Math.max(wait, backoff)) });
       }
     }
   }
@@ -97,21 +98,49 @@ export function inOfficialGame(location) {
   return location?.origin === 'https://chameleonjp-lab.github.io' && location.pathname.startsWith('/tomatooku/');
 }
 
+function retryAfterSeconds(value, now = Date.now()) {
+  if (typeof value !== 'string' || !value.trim()) return 0;
+  const text = value.trim();
+  const seconds = /^\d+$/.test(text) ? Number(text) : Math.ceil((Date.parse(text) - now) / 1000);
+  return Number.isSafeInteger(seconds) && seconds > 0 ? Math.min(3600, seconds) : 0;
+}
+
+async function sendAnonymousStartBatch(window, endpoint, publishableKey, body, urgent) {
+  if (!endpoint) throw Error('Guest receipt endpoint unavailable');
+  const controller = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = window.setTimeout(() => {
+      reject(Error('Guest receipt deadline'));
+      controller?.abort();
+    }, 8000);
+  });
+  try {
+    return await Promise.race([deadline, (async () => {
+      const response = await window.fetch(endpoint, {
+        method:'POST', keepalive:urgent, redirect:'error', credentials:'omit',
+        headers:{ apikey:publishableKey, 'content-type':'application/json', accept:'application/json' },
+        signal:controller?.signal, body:JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const wait = [429, 503].includes(response.status) ? retryAfterSeconds(response.headers?.get('Retry-After')) : 0;
+        if (wait) return {status:'deferred',retry_after_seconds:wait};
+        throw Error('Guest receipt request failed');
+      }
+      return response.json();
+    })()]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function connectAnonymousStarts(window, endpoint, publishableKey) {
   if (!inOfficialGame(window?.location)) return;
   let storage; try { storage = window.localStorage; } catch { /* report deferred storage */ }
   const service = createAnonymousStarts({ storage, locks: window.navigator.locks,
     report: code => window.dispatchEvent(new CustomEvent('tomatoku-start-count-warning',{detail:{code}})),
-    send: async (body, urgent) => {
-    if (!endpoint) throw Error('Guest receipt endpoint unavailable');
-    const response = await window.fetch(endpoint, {
-      method:'POST', keepalive:urgent, redirect:'error', credentials:'omit',
-      headers:{ apikey:publishableKey, 'content-type':'application/json', accept:'application/json' },
-      signal:globalThis.AbortSignal?.timeout?.(8000), body:JSON.stringify(body),
-    });
-    if (!response.ok) throw Error('guest receipt request failed');
-    return response.json();
-  }});
+    send: (body, urgent) => sendAnonymousStartBatch(window, endpoint, publishableKey, body, urgent),
+  });
   const visible = () => { if (!window.document.hidden) void service.flush(); };
   window.addEventListener('online',visible);
   window.addEventListener('pageshow',visible);

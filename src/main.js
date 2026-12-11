@@ -1,3 +1,4 @@
+import { createTomatoLegacyStartCapture } from "./start-capture.js";
 import { connectAnonymousStarts, startOwner } from "./anonymous-start-batch.js";
 import { prepareResultImage, clearResultImage, shareResultImage } from "./result-image.js";
 import { createResultOutbox } from "./result-outbox.js";
@@ -49,6 +50,7 @@ import {
 const PLAYER_KEY = "tomatoku.playerName";
 const GAME_URL = "https://chameleonjp-lab.github.io/tomatooku/";
 const ANONYMOUS_START_BATCH = false; // Enable only after private SQL and Lab read reconciliation.
+const legacyStartCapture = createTomatoLegacyStartCapture();
 const legacyStartModule = () => import("https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
 const anonymousStarts = connectAnonymousStarts(window,
   isConfigured() ? new URL("rest/v1/rpc/tomatoku_record_guest_start_batch_v1", new URL(CONFIG.supabaseUrl).origin + "/") : undefined,
@@ -626,9 +628,12 @@ function startPlayingAfterBoardPaint(playId) {
         name: session.playerName,
       });
       if (counter === "legacy") {
-        void legacyStartModule()
-          .then(module => module.recordPlayStart("tomatoku_competition_v1"))
-          .catch(() => {});
+        if (legacyStartCapture.enabled) legacyStartCapture.recordStart();
+        else {
+          void legacyStartModule()
+            .then(module => module.recordPlayStart("tomatoku_competition_v1"))
+            .catch(() => {});
+        }
       } else if (counter === "guest") {
         // Flag stays fixed for the lifetime of this page. A failed guest write
         // never falls back to a legacy random UUID.

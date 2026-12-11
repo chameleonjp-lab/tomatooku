@@ -58,6 +58,11 @@ jobs:
       - name: Install Chromium and WebKit
         run: npx playwright install --with-deps chromium webkit
 
+      - name: Verify old start recovery with the shared module unavailable
+        run: |
+          node scripts/play-start-legacy.browser.mjs
+          PW_BROWSER=webkit node scripts/play-start-legacy.browser.mjs
+
       - name: Run iPhone SE browser E2E
         run: npm run e2e
 

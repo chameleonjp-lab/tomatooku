@@ -154,3 +154,23 @@ test('a response body timeout releases the sender and retains the unacknowledged
  const row=JSON.parse(storage.getItem(guestPrefix+ident(5)));
  assert.equal(row.status,'pending');assert.equal(row.fails,1);assert.ok(row.due>now);
 });
+
+test('a new guest start in a second tab respects the active transport hold',async t=>{
+ let now=Date.parse('2026-12-06T14:59:59Z');t.mock.method(Date,'now',()=>now);
+ const initial=now,storage=memory(),calls=[];
+ const fetch=async(_url,o)=>{
+  const body=JSON.parse(o.body);calls.push(body.p_receipts);
+  if(calls.length===1)return {ok:false,status:429,headers:{get:()=> '600'}};
+  return {ok:true,json:async()=>({status:'processed',items:Object.fromEntries(body.p_receipts.map(r=>[r.id,'accepted']))})};
+ };
+ const open=()=>connectAnonymousStarts(officialWindow(storage,fetch),'https://example.invalid/fixture','unused');
+ const a=open();await a.flush();a.record(ident(6));await a.flush(true);
+ now=initial+1_000;
+ const b=open();await b.flush();b.record(ident(7));await b.flush(true);
+ now=initial+599_999;
+ await open().flush(true);
+ assert.deepEqual(calls,[[{id:ident(6),play_day:'2026-12-06'}]]);
+ now=initial+600_000;
+ await open().flush();
+ assert.deepEqual(calls[1],[{id:ident(6),play_day:'2026-12-06'},{id:ident(7),play_day:'2026-12-07'}]);
+});

@@ -3,6 +3,7 @@ export const guestPrefix = 'tomatooku:anonymous-start-batch:v1:';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const minute = 60000;
 const acceptedKey = guestPrefix + 'last-accepted-at';
+const retryHoldKey = guestPrefix + 'transport-retry-not-before';
 const tokyoDay = time => new Date(time + 9 * 3600000).toISOString().slice(0, 10);
 const valid = record => record && uuid.test(record.id) && Number.isSafeInteger(record.at) && record.at >= 0 &&
   Number.isFinite(record.due) && record.due >= 0 && Number.isSafeInteger(Math.ceil(record.due)) &&
@@ -17,7 +18,7 @@ export function startOwner({ enabled = false, official, stage, runToken, name })
 
 export function createAnonymousStarts({ storage, send, clock = Date.now, locks, jitter = Math.random, report = () => {} }) {
   const unsaved = new Map();
-  let inFlight, lastAcceptedAt;
+  let inFlight, lastAcceptedAt, transportHoldUntil;
   function write(record) {
     try {
       if (!storage) throw Error('storage unavailable');
@@ -56,6 +57,8 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     const storedAccepted = load(acceptedKey);
     const latestAccepted = Math.max(lastAcceptedAt ?? -1, Number.isSafeInteger(storedAccepted) && storedAccepted >= 0 ? storedAccepted : -1);
     if (latestAccepted >= 0 && clock() < latestAccepted + minute) return;
+    const heldUntil = load(retryHoldKey);
+    if (clock() < Math.max(transportHoldUntil ?? 0, Number.isSafeInteger(heldUntil) ? heldUntil : 0)) return;
     const candidates = keys.filter(k => k?.startsWith(guestPrefix)).map(load).filter(valid)
       .filter(x => x.status === 'pending' && (x.due <= clock() || (urgent && !x.fails)))
       .sort((a, b) => a.at - b.at).slice(0, 24);
@@ -64,6 +67,13 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     try {
       reply = await send({ p_receipts: candidates.map(x => ({ id:x.id, play_day:tokyoDay(x.at) })) }, urgent);
     } catch { /* unknown outcome: same receipts stay queued */ }
+    const retryWait = Number.isSafeInteger(reply?.retry_after_seconds) && reply.retry_after_seconds > 0
+      ? 1000 * Math.min(3600, reply.retry_after_seconds) : 0;
+    if (reply?.transportRetry === true && retryWait > 0) {
+      transportHoldUntil = Math.max(transportHoldUntil ?? 0, clock() + retryWait);
+      try { storage.setItem(retryHoldKey, JSON.stringify(transportHoldUntil)); }
+      catch { report('guest_receipt_transport_hold_not_durable'); }
+    }
     if (reply?.status === 'processed' && candidates.some(entry => reply.items?.[entry.id] === 'accepted')) {
       lastAcceptedAt = clock();
       try { storage.setItem(acceptedKey, JSON.stringify(lastAcceptedAt)); }
@@ -78,9 +88,7 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
       else {
         const fails = Math.min(8, latest.fails + 1);
         const backoff = Math.min(900000, minute * 2 ** (fails - 1)) * (1 + 0.25 * jitter());
-        const wait = Number.isSafeInteger(reply?.retry_after_seconds) && reply.retry_after_seconds > 0
-          ? 1000 * Math.min(3600, reply.retry_after_seconds) : 0;
-        write({ ...latest, fails, due: Math.ceil(clock() + Math.max(wait, backoff)) });
+        write({ ...latest, fails, due: Math.ceil(clock() + Math.max(retryWait, backoff)) });
       }
     }
   }
@@ -124,7 +132,7 @@ async function sendAnonymousStartBatch(window, endpoint, publishableKey, body, u
       });
       if (!response.ok) {
         const wait = [429, 503].includes(response.status) ? retryAfterSeconds(response.headers?.get('Retry-After')) : 0;
-        if (wait) return {status:'deferred',retry_after_seconds:wait};
+        if (wait) return {status:'deferred',retry_after_seconds:wait,transportRetry:true};
         throw Error('Guest receipt request failed');
       }
       return response.json();

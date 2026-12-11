@@ -221,3 +221,22 @@ test('a restored storage writer cannot replace another tab’s later retry deadl
  assert.deepEqual(calls,[{p_receipts:[{id,play_day:'2026-12-06'}]}]);
  assert.equal(JSON.parse(storage.getItem(key)).status,'confirmed');
 });
+
+test('a discoverable but temporarily unreadable deadline blocks sends including close-time flush',async()=>{
+ const storage=memory(), calls=[], warnings=[];
+ const id=ident(63),at=Date.parse('2026-12-06T14:59:59Z'),due=at+60000, deadline=due+600000;
+ let now=due+1000, blocked=true;
+ const marker=guestPrefix+'transport-retry-not-before',key=guestPrefix+id;
+ storage.setItem(marker,JSON.stringify(deadline));storage.setItem(key,JSON.stringify({id,at,due,fails:0,status:'pending'}));
+ const read=storage.getItem;
+ storage.getItem=k=>{if(k===marker&&blocked)throw Error('temporary marker denial');return read(k);};
+ const s=createAnonymousStarts({storage,clock:()=>now,report:x=>warnings.push(x),send:async body=>{
+   calls.push(body);return {status:'processed',items:{[id]:'accepted'}};
+ }});
+ await s.flush(true);assert.deepEqual(calls,[]);
+ assert.equal(JSON.parse(read(marker)),deadline);
+ assert.ok(warnings.includes('guest_receipt_deadline_unreadable'));
+ blocked=false;now=deadline-1;await s.flush(true);assert.deepEqual(calls,[]);
+ now=deadline;await s.flush(true);
+ assert.deepEqual(calls,[{p_receipts:[{id,play_day:'2026-12-06'}]}]);
+});

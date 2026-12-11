@@ -82,7 +82,11 @@ export function createAnonymousStarts({ storage, backup, send, clock = Date.now,
       if(valid(persisted)&&(persisted.status!=='pending'||persisted.at!==entry.at)){
         if(persisted.at===entry.at)unsaved.delete(entry.id);
         else report('guest_receipt_identity_conflict');
-      }else if(!pendingWrites.has(guestPrefix+entry.id))write(entry);
+      }else if(!pendingWrites.has(guestPrefix+entry.id)) {
+        // A recovered writer may still hold a pre-backoff copy in memory.
+        // Never move a durable same-ID receipt's retry deadline backwards.
+        write(valid(persisted)?mergeReceipt(persisted,entry):entry);
+      }
     }
     await Promise.all([...pendingWrites.values()]);
     let keys=[];

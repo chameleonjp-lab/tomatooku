@@ -201,3 +201,23 @@ test('a silent storage write failure retains the start until its exact record is
  blocked=false;await service.flush(true);
  assert.deepEqual(calls,[{p_receipts:[{id:ident(11),play_day:'2026-12-06'}]}]);
 });
+
+
+test('a restored storage writer cannot replace another tab’s later retry deadline',async()=>{
+ const storage=memory(),write=storage.setItem,id=ident(12),key=guestPrefix+id;
+ const at=Date.parse('2026-12-06T14:59:59Z');let denied=true,now=at+60000;const calls=[];
+ storage.setItem=(key,value)=>{if(denied)throw Error('temporary write failure');write(key,value);};
+ const service=createAnonymousStarts({storage,clock:()=>now,jitter:()=>0,send:async body=>{
+   calls.push(body);return {status:'processed',items:{[id]:'accepted'}};
+ }});
+ assert.equal(service.record(id,at),false);
+ denied=false;
+ const durable={id,at,status:'pending',fails:2,due:at+600000};
+ storage.setItem(key,JSON.stringify(durable));
+ await service.flush(true);
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(JSON.parse(storage.getItem(key)),durable);
+ now=durable.due;await service.flush();
+ assert.deepEqual(calls,[{p_receipts:[{id,play_day:'2026-12-06'}]}]);
+ assert.equal(JSON.parse(storage.getItem(key)).status,'confirmed');
+});

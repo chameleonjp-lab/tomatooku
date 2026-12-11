@@ -5,6 +5,7 @@ const CLIENT_VERSION = "tomatooku-web-3.0.0-verified-competition-v1";
 const MAX_REQUEST_BYTES = 80_000;
 const ALLOWED_ORIGINS = new Set([
   "https://chameleonjp-lab.github.io",
+  "https://chameleonjp.com",
 ]);
 
 function corsHeaders(req: Request) {

@@ -202,7 +202,8 @@ async function sendAnonymousStartBatch(window, endpoint, publishableKey, body, u
 export function connectAnonymousStarts(window, endpoint, publishableKey) {
   if (!inOfficialGame(window?.location)) return;
   let storage; try { storage = window.localStorage; } catch { /* report deferred storage */ }
-  let backup;try{backup=createGuestStartBackup(window.indexedDB);}catch{}
+  // A temporary getter denial is not proof that no durable cooldown exists.
+  const backup='indexedDB' in window?createGuestStartBackup(()=>window.indexedDB):undefined;
   const service = createAnonymousStarts({ storage, backup, locks: window.navigator.locks,
     report: code => window.dispatchEvent(new CustomEvent('tomatoku-start-count-warning',{detail:{code}})),
     send: (body, urgent) => sendAnonymousStartBatch(window, endpoint, publishableKey, body, urgent),

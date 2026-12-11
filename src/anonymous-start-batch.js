@@ -4,8 +4,10 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const minute = 60000;
 const acceptedKey = guestPrefix + 'last-accepted-at';
 const retryHoldKey = guestPrefix + 'transport-retry-not-before';
+const maxStartTime = Date.UTC(10000, 0, 1) - 9 * 3600000 - 1;
+const validStartTime = time => Number.isSafeInteger(time) && time >= 0 && time <= maxStartTime;
 const tokyoDay = time => new Date(time + 9 * 3600000).toISOString().slice(0, 10);
-const valid = record => record && uuid.test(record.id) && Number.isSafeInteger(record.at) && record.at >= 0 &&
+const valid = record => record && uuid.test(record.id) && validStartTime(record.at) &&
   Number.isFinite(record.due) && record.due >= 0 && Number.isSafeInteger(Math.ceil(record.due)) &&
   Number.isSafeInteger(record.fails) && record.fails >= 0 && record.fails <= 8 && ['pending','confirmed','held'].includes(record.status);
 
@@ -22,7 +24,9 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
   function write(record) {
     try {
       if (!storage) throw Error('storage unavailable');
-      storage.setItem(guestPrefix + record.id, JSON.stringify(record));
+      const key = guestPrefix + record.id, raw = JSON.stringify(record);
+      storage.setItem(key, raw);
+      if (storage.getItem(key) !== raw) throw Error('receipt write did not persist');
       unsaved.delete(record.id);
       return true;
     } catch {
@@ -36,7 +40,7 @@ export function createAnonymousStarts({ storage, send, clock = Date.now, locks, 
     catch { report('guest_receipt_unreadable'); return null; }
   };
   function record(id, at = clock()) {
-    if (!uuid.test(id) || !Number.isSafeInteger(at) || at < 0) { report('guest_receipt_identity_invalid'); return false; }
+    if (!uuid.test(id) || !validStartTime(at)) { report('guest_receipt_identity_invalid'); return false; }
     id = id.toLowerCase();
     const previous = load(guestPrefix + id) ?? unsaved.get(id);
     if (valid(previous)) return true;

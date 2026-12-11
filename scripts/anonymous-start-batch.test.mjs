@@ -174,3 +174,30 @@ test('a new guest start in a second tab respects the active transport hold',asyn
  await open().flush();
  assert.deepEqual(calls[1],[{id:ident(6),play_day:'2026-12-06'},{id:ident(7),play_day:'2026-12-07'}]);
 });
+
+test('an unreadable start date cannot defer all the valid new starts behind it',async()=>{
+ const storage=memory(),now=Date.parse('2026-12-06T14:59:59Z'),calls=[];
+ const wrong=ident(8),right=ident(9),wrongAt=Number.MAX_SAFE_INTEGER;
+ const raw=JSON.stringify({id:wrong,at:wrongAt,due:0,status:'pending',fails:0});
+ storage.setItem(guestPrefix+wrong,raw);
+ const service=createAnonymousStarts({storage,clock:()=>now,send:async body=>{
+   calls.push(body);return {status:'processed',items:{[right]:'accepted'}};
+ }});
+ assert.equal(service.record(ident(10),wrongAt),false);
+ assert.equal(service.record(right),true);
+ await service.flush(true);
+ assert.deepEqual(calls,[{p_receipts:[{id:right,play_day:'2026-12-06'}]}]);
+ assert.equal(storage.getItem(guestPrefix+wrong),raw);
+});
+test('a silent storage write failure retains the start until its exact record is readable',async()=>{
+ const storage=memory(),write=storage.setItem,now=Date.parse('2026-12-06T14:59:59Z');
+ let blocked=true,calls=[];
+ storage.setItem=(key,value)=>{if(!blocked)write(key,value);};
+ const service=createAnonymousStarts({storage,clock:()=>now,send:async body=>{
+   calls.push(body);return {status:'processed',items:{[ident(11)]:'accepted'}};
+ }});
+ assert.equal(service.record(ident(11)),false);
+ await service.flush(true);assert.deepEqual(calls,[]);
+ blocked=false;await service.flush(true);
+ assert.deepEqual(calls,[{p_receipts:[{id:ident(11),play_day:'2026-12-06'}]}]);
+});

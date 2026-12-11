@@ -103,7 +103,23 @@ export function createAnonymousStarts({ storage, backup, send, clock = Date.now,
         else{conflicts.add(key);records.delete(key);report('guest_receipt_identity_conflict');}
       }
     };
-    for(const key of keys)if(key?.startsWith(guestPrefix))put(key,load(key));
+    for (const key of keys) {
+      if (!key?.startsWith(guestPrefix)) continue;
+      let raw;
+      try { raw=storage.getItem(key); }
+      catch {
+        if (key===acceptedKey || key===retryHoldKey) {
+          report('guest_receipt_deadline_unreadable');
+          return;
+        }
+        // A known but unreadable local key may disagree with its backup twin.
+        conflicts.add(key);
+        report('guest_receipt_unreadable');
+        continue;
+      }
+      try { put(key,JSON.parse(raw??'null')); }
+      catch { report('guest_receipt_unreadable'); }
+    }
     if(backup){
       try{
         for(const [key,value] of await backup.list()){
@@ -202,7 +218,8 @@ async function sendAnonymousStartBatch(window, endpoint, publishableKey, body, u
 export function connectAnonymousStarts(window, endpoint, publishableKey) {
   if (!inOfficialGame(window?.location)) return;
   let storage; try { storage = window.localStorage; } catch { /* report deferred storage */ }
-  let backup;try{backup=createGuestStartBackup(window.indexedDB);}catch{}
+  // A temporary getter denial is not proof that no durable cooldown exists.
+  const backup='indexedDB' in window?createGuestStartBackup(()=>window.indexedDB):undefined;
   const service = createAnonymousStarts({ storage, backup, locks: window.navigator.locks,
     report: code => window.dispatchEvent(new CustomEvent('tomatoku-start-count-warning',{detail:{code}})),
     send: (body, urgent) => sendAnonymousStartBatch(window, endpoint, publishableKey, body, urgent),

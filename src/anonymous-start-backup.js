@@ -2,9 +2,12 @@
 // or player names are persisted here. A cold read never creates a database.
 export function createGuestStartBackup(indexedDB) {
   if (!indexedDB) return null;
+  const factory=typeof indexedDB==='function'?indexedDB:()=>indexedDB;
   const name='tomatooku:anonymous-start-backup:v1', store='records';
   const open=create=>new Promise((resolve,reject)=>{
-    const req=indexedDB.open(name,1);
+    const storage=factory();
+    if(!storage){reject(Error('guest backup unavailable'));return;}
+    const req=storage.open(name,1);
     let absent=false, blocked=false;
     req.onblocked=()=>{blocked=true;reject(Error('guest backup blocked'));};
     req.onerror=()=>absent?resolve(null):reject(req.error);

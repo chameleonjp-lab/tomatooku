@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium, webkit } from 'playwright';
+import { createRequire } from 'node:module';
+const { chromium, webkit }=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PACKAGE||'playwright');
 const engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
 const origin='https://chameleonjp-lab.github.io', home=origin+'/tomatooku/';
 const a='33333333-3333-4333-8333-333333333333',b='44444444-4444-4444-8444-444444444444';
 const startedAt=Date.parse('2026-12-06T14:59:59Z'), due=startedAt+60000;
-const browser=await engine.launch(engine===chromium?{args:['--no-sandbox']}:{});
+const browser=await engine.launch(engine===chromium?{executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']}:{executablePath:process.env.WEBKIT_PATH});
 try{
  const c=await browser.newContext({serviceWorkers:'block'});
  const files=Object.fromEntries(await Promise.all(['anonymous-start-batch.js','anonymous-start-backup.js'].map(async path=>
@@ -48,6 +49,29 @@ try{
  await limited.evaluate(()=>service.flush());
  assert.deepEqual(await limited.evaluate(()=>requests),[{p_receipts:[{id:a,play_day:'2026-12-06'}]}]);
  await limited.close();
+ const gate=await c.newPage();
+ await gate.addInitScript(()=>{
+   const native=window.indexedDB;let allowed=false;
+   Object.defineProperty(window,'indexedDB',{configurable:true,get(){
+     if(!allowed)throw new DOMException('temporary fixture denial','SecurityError');
+     return native;
+   }});
+   window.allowBackupRead=()=>{allowed=true;};
+ });
+ await gate.goto(home);
+ await gate.evaluate(async ({a,startedAt,now})=>{
+   const {connectAnonymousStarts,guestPrefix}=await import('./anonymous-start-batch.js');
+   window.requests=[];window.now=now;
+   Date.now=()=>window.now;
+   localStorage.setItem(guestPrefix+a,JSON.stringify({id:a,at:startedAt,due:startedAt+60000,fails:0,status:'pending'}));
+   window.fetch=async(url,options)=>{window.requests.push(JSON.parse(options.body));return new Response('{}',{status:200});};
+   window.connected=connectAnonymousStarts(window,'https://test-fixture.invalid/batch','fixture');
+   await window.connected.flush(true);
+ },{a,startedAt,now:due+1000});
+ assert.deepEqual(await gate.evaluate(()=>requests),[],'an unreadable IndexedDB may contain the transport cooldown');
+ await gate.evaluate(async t=>{window.allowBackupRead();window.now=t;await window.connected.flush(true);},due+599_999);
+ assert.deepEqual(await gate.evaluate(()=>requests),[],'the restored saved marker blocks close-time sends through its deadline');
+ await gate.close();
  const next=await open(due+1000);
  await next.evaluate(async id=>{service.record(id);await service.flush(true);},b);
  await next.evaluate(async t=>{window.now=t;await service.flush(true);},due+599_999);

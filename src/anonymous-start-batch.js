@@ -176,7 +176,7 @@ export function createAnonymousStarts({ storage, backup, send, clock = Date.now,
 }
 
 export function inOfficialGame(location) {
-  return location?.origin === 'https://chameleonjp-lab.github.io' && location.pathname.startsWith('/tomatooku/');
+  return (location?.origin === "https://chameleonjp-lab.github.io" || location?.origin === "https://chameleonjp.com") && location.pathname.startsWith('/tomatooku/');
 }
 
 function retryAfterSeconds(value, now = Date.now()) {

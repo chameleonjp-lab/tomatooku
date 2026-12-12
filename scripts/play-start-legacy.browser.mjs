@@ -115,6 +115,17 @@ try {
  assert.equal(seen.length,1);
  assert.deepEqual(seen[0],{slug:"tomatoku_competition_v1",id:saved[0].id,startedAt:expected,legacyOwned:true});
  assert.match(seen[0].id,/^[0-9a-f-]{36}$/);
+ // A receiver acknowledgement is not proof that the local removal
+ // transaction committed. Require the exact row to be gone before reloading.
+ await second.waitForFunction(prefix=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open("chameleonjp-lab:pre-client-start-backup:v1:tomatoku_competition_v1");
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+     const db=open.result, req=db.transaction("receipts").objectStore("receipts").get(prefix);
+     req.onsuccess=()=>{db.close();resolve(req.result===undefined);};
+     req.onerror=()=>{db.close();reject(req.error);};
+   };
+ }),keyPrefix+saved[0].id,{timeout:5000});
  await second.reload();await second.locator("#start-official-btn").waitFor();
  await second.evaluate(()=>window.dispatchEvent(new Event("online")));
  await second.waitForTimeout(150);

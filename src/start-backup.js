@@ -55,10 +55,10 @@ export function createStartBackup(host, slug) {
           rows.push({key:c.key, raw:c.value});
           c.continue();
         };
-      });
+      }).then(rows => rows ?? []);
     },
     removeIfEqual(key, raw) {
-      return transact('readwrite', store => {
+      return transact('readwrite', false, store => {
         const req = store.get(key);
         req.onsuccess = () => { if (req.result === raw) store.delete(key); };
       });

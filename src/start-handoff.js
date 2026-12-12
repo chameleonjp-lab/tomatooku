@@ -18,15 +18,44 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     if (key === staged + row.id && typeof row.mode === 'string' && validSlug.test(row.mode))
       return {key, raw, row, batch:true};
   }
-  let busy, cached, attempt = 0, dirty = false;
+  let busy, cached, attempt = 0, dirty = false, disposed = false;
+  let storageRetry, storageFailures = 0;
+  function dispose() {
+    disposed=true;
+    if (storageRetry!==undefined) host.clearTimeout?.(storageRetry);
+    storageRetry=undefined;
+  }
   // A failed first write must not discard the UUID/time in the live tab.
   const awaitingStorage = new Map();
   const backupWrites = new Map();
   const backupStarted = new Set();
+  const storageConflicts = new Set();
+  function armStorageRetry() {
+    const recoverable = [...awaitingStorage.keys()].filter(key => !storageConflicts.has(key));
+    if (!recoverable.length) {
+      if (storageRetry !== undefined) host.clearTimeout?.(storageRetry);
+      storageRetry = undefined;
+      storageFailures = 0;
+      return;
+    }
+    if (disposed || storageRetry !== undefined || typeof host.setTimeout !== 'function' ||
+        !recoverable.some(key => !backupWrites.has(key))) return;
+    storageRetry = host.setTimeout(() => {
+      storageRetry = undefined;
+      storageFailures = Math.min(storageFailures + 1, 6);
+      // Repair durability without opening a new collector request.
+      persistWaiting();
+    }, Math.min(60_000, 1000 * 2 ** storageFailures));
+  }
   function persistWaiting() {
     for (const [key, raw] of awaitingStorage) {
+      if (storageConflicts.has(key)) continue;
       try {
         const existing = storage.getItem(key);
+        if (existing !== null && existing !== raw) {
+          storageConflicts.add(key);
+          continue;
+        }
         if (existing === null) storage.setItem(key, raw);
         if (storage.getItem(key) === raw) awaitingStorage.delete(key);
       } catch { /* Keep the exact row until storage is writable again. */ }
@@ -36,10 +65,14 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
         backupStarted.add(key);
         const write = Promise.resolve().then(() => backup.put(key, raw)).then(() => {
           if (awaitingStorage.get(key) === raw) awaitingStorage.delete(key);
-        }).catch(() => {}).finally(() => backupWrites.delete(key));
+        }).catch(() => {}).finally(() => {
+          backupWrites.delete(key);
+          armStorageRetry();
+        });
         backupWrites.set(key, write);
       }
     }
+    armStorageRetry();
   }
   const permitted = enabled && origins.includes(host.location?.origin);
   function pending() {
@@ -51,7 +84,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     } catch { return []; }
   }
   function resume() {
-    if (!permitted) return Promise.resolve();
+    if (!permitted || disposed) return Promise.resolve();
     persistWaiting();
     if (host.navigator?.onLine === false) return Promise.resolve();
     if (busy) { dirty = true; return busy; }
@@ -122,7 +155,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
     return busy;
   }
   function recordStart() {
-    if (!permitted) return null;
+    if (!permitted || disposed) return null;
     try {
       const id = newId(), startedAt = now();
       if (!uuid.test(id) || !Number.isSafeInteger(startedAt) || startedAt < 0) return null;
@@ -138,5 +171,5 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       return awaitingStorage.has(key) ? null : id;
     } catch { return null; }
   }
-  return {recordStart, resume};
+  return {recordStart, resume, dispose};
 }

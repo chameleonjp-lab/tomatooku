@@ -41,9 +41,18 @@ try {
  await context.exposeFunction("oldReceive",()=>{oldCalls++;});
  await context.addInitScript(now=>{
    Date.now=()=>now;
+   if(new URLSearchParams(location.search).has("offlineStores")){
+     Object.defineProperty(navigator,"onLine",{configurable:true,value:false});
+     const native=window.indexedDB;
+     Object.defineProperty(window,"indexedDB",{configurable:true,get(){
+       if(!window.allowStartBackup)throw new DOMException("fixture denies backup","SecurityError");
+       return native;
+     }});
+     Object.defineProperty(crypto,"randomUUID",{configurable:true,value:()=>"67d781cb-7568-45de-ac48-1353b9c17621"});
+   }
    const set=Storage.prototype.setItem;
    Storage.prototype.setItem=function(k,v){
-    if(k.startsWith("chameleonjp-lab:pre-client-start:"))throw new DOMException("Test quota","QuotaExceededError");
+    if(!window.allowStartStorage&&k.startsWith("chameleonjp-lab:pre-client-start:"))throw new DOMException("Test quota","QuotaExceededError");
     return set.call(this,k,v);
    };
  },expected);
@@ -106,9 +115,44 @@ try {
  assert.equal(seen.length,1);
  assert.deepEqual(seen[0],{slug:"tomatoku_competition_v1",id:saved[0].id,startedAt:expected,legacyOwned:true});
  assert.match(seen[0].id,/^[0-9a-f-]{36}$/);
+ // A receiver acknowledgement is not proof that the local removal
+ // transaction committed. Require the exact row to be gone before reloading.
+ await second.waitForFunction(prefix=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open("chameleonjp-lab:pre-client-start-backup:v1:tomatoku_competition_v1");
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+     const db=open.result, req=db.transaction("receipts").objectStore("receipts").get(prefix);
+     req.onsuccess=()=>{db.close();resolve(req.result===undefined);};
+     req.onerror=()=>{db.close();reject(req.error);};
+   };
+ }),keyPrefix+saved[0].id,{timeout:5000});
  await second.reload();await second.locator("#start-official-btn").waitFor();
  await second.evaluate(()=>window.dispatchEvent(new Event("online")));
  await second.waitForTimeout(150);
  assert.equal(seen.length,1,"the acknowledged start must not be handed off again after reload");
  console.log(engine.name()+": failed import + blocked local journal + close/reopen, original one legacy start recovered");
+
+ await second.close();
+ const stale=await context.newPage();
+ await stale.goto(same+"?offlineStores");
+ const trafficBefore=[seen.length,blockedImports,oldImports];
+ await stale.locator("#start-official-btn").click();
+ await stale.locator("#screen-countdown.active").waitFor();
+ const key=keyPrefix+"67d781cb-7568-45de-ac48-1353b9c17621";
+ assert.equal(await stale.evaluate(key=>localStorage.getItem(key),key),null);
+ await stale.waitForFunction(()=>{
+   const cell=document.querySelector("#screen-game.active #board .cell");
+   return cell&&!cell.disabled;
+ });
+ await stale.evaluate(now=>{window.allowStartStorage=true;Date.now=()=>now+30000;},expected);
+ await stale.waitForFunction(key=>!!localStorage.getItem(key),key,{timeout:5000});
+ const savedAfter=await stale.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+ assert.deepEqual(savedAfter,{id:key.split(":").at(-1),slug:"tomatoku_competition_v1",startedAt:expected});
+ await stale.close();
+ const localRead=await context.newPage();
+ await localRead.goto(same+"?offlineStores");
+ await localRead.locator("#start-official-btn").waitFor();
+ assert.deepEqual(await localRead.evaluate(key=>JSON.parse(localStorage.getItem(key)),key),savedAfter);
+ assert.deepEqual([seen.length,blockedImports,oldImports],trafficBefore);
+ await localRead.close();
 } finally {await browser.close();}

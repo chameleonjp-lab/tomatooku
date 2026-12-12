@@ -424,7 +424,9 @@
     <script type="module" src="./src/accessibility.js"></script>
   <script>
 if (globalThis.location?.origin === "https://chameleonjp.com") {
-  for (const link of document.querySelectorAll('a[href^="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html"], a[href="https://chameleonjp-lab.github.io/chameleonjp_lab/"]')) {
+  for (const link of document.querySelectorAll("a[href]")) {
+    if (link.origin !== "https://chameleonjp-lab.github.io") continue;
+    if (link.pathname !== "/chameleonjp_lab/" && link.pathname !== "/chameleonjp_lab/ranking.html") continue;
     link.href = location.origin + link.pathname + link.search + link.hash;
   }
 }
